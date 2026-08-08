@@ -210,6 +210,35 @@ void main() {
     testWidgets('Nouvelle Créance', (tester) async {
       await ouvrirActionPrincipale(tester, NavScreen.suivi, 'Nouvelle Créance');
     });
+
+    testWidgets('Nouvelle Dette', (tester) async {
+      // Le formulaire change de sens selon le sélecteur : les deux versions
+      // méritent d'être construites.
+      await pumpApp(tester, size: phone, screen: NavScreen.suivi);
+      await tester.tap(find.textContaining('Dettes (').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Nouvelle Dette').first);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Nouvelle Dépense', (tester) async {
+      await pumpApp(tester, size: phone, screen: NavScreen.suivi);
+      await tester.tap(find.text('Comptabilité').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Nouvelle Dépense').first);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Aide de l\'en-tête', (tester) async {
+      // La boîte « À propos » fixait 380 px de contenu ; elle est bornée par
+      // dialogWidth, ce que rien ne vérifiait sur téléphone.
+      await pumpApp(tester, size: phone);
+      await tester.tap(find.byIcon(Icons.search));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
   });
 
   // ── En-tête d'écran : trois actions ─────────────────────
