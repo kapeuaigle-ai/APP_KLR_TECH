@@ -174,6 +174,58 @@ void main() {
     });
   });
 
+  // ── En-tête d'écran : trois actions ─────────────────────
+  //
+  // Le partage à parts égales de SectionHeader convient à deux actions. À
+  // trois, chacune ne recevait plus que ~100 px et « Nouveau projet » se
+  // rendait « Nouvea… » sur l'écran Projets. Aucun débordement n'était levé
+  // — l'ellipsis absorbe silencieusement — donc seul un test de largeur
+  // attrape la régression.
+  group('SectionHeader avec trois actions', () {
+    Future<double> largeurDuBouton(WidgetTester tester, int nbActions) async {
+      tester.view.physicalSize = phone;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Padding(
+            // Le padding de page d'un téléphone : 16 px de chaque côté,
+            // écrit en clair car le test fixe déjà la largeur à 360.
+            padding: const EdgeInsets.all(16),
+            child: SectionHeader(
+              title: 'Projets',
+              subtitle: 'Sous-titre.',
+              actions: [
+                for (var i = 0; i < nbActions - 1; i++)
+                  SecondaryBtn(label: 'Autre $i', onTap: () {}),
+                PrimaryBtn(label: 'Nouveau projet', icon: Icons.add, onTap: () {}),
+              ],
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      return tester.getSize(find.byType(PrimaryBtn)).width;
+    }
+
+    testWidgets('« Nouveau projet » garde la place de son libellé',
+        (tester) async {
+      final large = await largeurDuBouton(tester, 3);
+      expect(large, greaterThan(130),
+          reason: 'à trois actions le bouton doit garder sa largeur naturelle, '
+              'pas le tiers de la ligne');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('à deux actions le partage moitié-moitié est conservé',
+        (tester) async {
+      final large = await largeurDuBouton(tester, 2);
+      // 328 px utiles moins 10 d'écart, divisés en deux.
+      expect(large, closeTo(159, 6));
+    });
+  });
+
   // ── Projets accessible sur téléphone ────────────────────
   //
   // L'écran avait été réservé au bureau tant que le Kanban se manipulait au

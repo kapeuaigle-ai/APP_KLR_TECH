@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import '../core/theme.dart';
 import '../core/app_state.dart';
 import '../core/signature_image.dart';
+import '../core/version.dart';
 import '../widgets/common.dart';
 import '../widgets/signature_pad.dart';
 import '../widgets/responsive.dart';
@@ -23,6 +24,19 @@ class _ParametresScreenState extends State<ParametresScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Le pied de page est SORTI de la zone défilante et posé sous elle : il
+    // reste ainsi collé au bas de la fenêtre quel que soit l'onglet ouvert.
+    // Dans le flux du contenu, il se retrouvait juste après la dernière
+    // carte — donc en plein milieu de l'écran sur les onglets courts
+    // (« Données », « Sécurité »), là où il se lisait comme un élément de
+    // la page plutôt que comme une mention de bas de page.
+    return Column(children: [
+      Expanded(child: _contenu(context)),
+      const _PiedDePage(),
+    ]);
+  }
+
+  Widget _contenu(BuildContext context) {
     return SingleChildScrollView(
       padding: pagePadding(context),
       child: ConstrainedBox(
@@ -81,6 +95,58 @@ class _ParametresScreenState extends State<ParametresScreen> {
   }
 }
 
+/// Pied des Paramètres : version installée et signature de l'auteur.
+///
+/// Ancré au bas de la fenêtre (voir `ParametresScreen.build`), et hors des
+/// onglets : la version est la première chose qu'on demande au manager quand
+/// il signale un problème, elle doit se trouver quel que soit l'onglet
+/// ouvert et sans avoir à faire défiler.
+class _PiedDePage extends StatelessWidget {
+  const _PiedDePage();
+
+  @override
+  Widget build(BuildContext context) {
+    final style = GoogleFonts.dmSans(fontSize: 12, color: AppColors.text3);
+    final marges = pagePadding(context);
+    return Container(
+      width: double.infinity,
+      // Marges latérales identiques à celles du contenu défilant au-dessus,
+      // pour que les deux mentions s'alignent sur les cartes.
+      padding: EdgeInsets.fromLTRB(marges.left, 12, marges.right, 12),
+      decoration: const BoxDecoration(
+        color: AppColors.bg,
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      // `Center` — et pas seulement la même largeur maximale : au-delà de
+      // 1156 px de fenêtre, le contenu défilant plafonne à 1100 et se
+      // retrouve CENTRÉ dans l'espace restant. Sans ce centrage, les deux
+      // mentions se calaient sur la marge de la page (28 px) pendant que les
+      // cartes commençaient 62 px plus loin, et le décalage se voyait.
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1100),
+          // Largeur imposée : sans elle, le `Wrap` se réduirait à ses deux
+          // textes et `spaceBetween` n'aurait rien à répartir.
+          child: SizedBox(
+            width: double.infinity,
+            // `Wrap` plutôt que `Row` : à 360 px ou à échelle de texte
+            // agrandie, les deux mentions passent l'une sous l'autre au lieu
+            // de déborder.
+            child: Wrap(
+              spacing: 16, runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                Text('KLR TECH · Gestion — version $kAppVersion', style: style),
+                Text(kAppAuthor, style: style.copyWith(fontWeight: FontWeight.w600)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ── Entreprise Tab ────────────────────────────────────────
 class _EntrepriseTab extends StatefulWidget {
   final VoidCallback onSaved;
@@ -126,17 +192,15 @@ class _EntrepriseTabState extends State<_EntrepriseTab> {
         const SizedBox(height: 14),
         _SettingField(label: 'ADRESSE', ctrl: _address),
         const SizedBox(height: 14),
-        Row(children: [
-          Expanded(child: _SettingField(label: 'BOÎTE POSTALE', ctrl: _bp)),
-          const SizedBox(width: 14),
-          Expanded(child: _SettingField(label: 'RCCM', ctrl: _rccm)),
-        ]),
+        FieldPair(
+          left: _SettingField(label: 'BOÎTE POSTALE', ctrl: _bp),
+          right: _SettingField(label: 'RCCM', ctrl: _rccm),
+        ),
         const SizedBox(height: 14),
-        Row(children: [
-          Expanded(child: _SettingField(label: 'RÉGIME D\'IMPOSITION', ctrl: _regime)),
-          const SizedBox(width: 14),
-          Expanded(child: _SettingField(label: 'TÉLÉPHONE', ctrl: _tel)),
-        ]),
+        FieldPair(
+          left: _SettingField(label: 'RÉGIME D\'IMPOSITION', ctrl: _regime),
+          right: _SettingField(label: 'TÉLÉPHONE', ctrl: _tel),
+        ),
         const SizedBox(height: 14),
         _SettingField(label: 'EMAIL', ctrl: _email),
         const SizedBox(height: 20),

@@ -205,14 +205,26 @@ class SectionHeader extends StatelessWidget {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         texts,
         const SizedBox(height: 14),
-        // Deux actions se partagent la ligne : à 360 px chacune dispose
-        // encore de ~160 px, assez pour son libellé.
-        Row(children: [
-          for (var i = 0; i < actions.length; i++) ...[
-            if (i > 0) const SizedBox(width: 10),
-            Expanded(child: actions[i]),
-          ],
-        ]),
+        // Jusqu'à deux actions, chacune prend la moitié de la ligne : à
+        // 360 px cela laisse ~160 px, assez pour un libellé.
+        //
+        // Au-delà, ce partage à parts égales devient nuisible — trois
+        // actions ne recevaient plus que ~100 px et « Nouveau projet » se
+        // rendait « Nouvea… » sur l'écran Projets. On laisse alors chaque
+        // bouton prendre sa largeur naturelle et passer à la ligne : mieux
+        // vaut deux rangées lisibles qu'une rangée tronquée.
+        if (actions.length <= 2)
+          Row(children: [
+            for (var i = 0; i < actions.length; i++) ...[
+              if (i > 0) const SizedBox(width: 10),
+              Expanded(child: actions[i]),
+            ],
+          ])
+        else
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(spacing: 10, runSpacing: 10, children: actions),
+          ),
       ]);
     }
 
@@ -434,10 +446,17 @@ class AppFilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // À la souris, 7 px de padding vertical suffisent : on vise au pixel.
+    // Au doigt, la pastille ne faisait que ~32 px de haut, sous les 48 px
+    // recommandés — d'où des ratés sur les filtres de Documents, d'Activités
+    // et sur « Annulés » de Projets, tous atteints en défilant.
+    final v = isPhone(context) ? 13.0 : 7.0;
     return GestureDetector(
       onTap: onTap,
+      // opaque : tout le rectangle est cliquable, pas seulement le texte.
+      behavior: HitTestBehavior.opaque,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: v),
         decoration: BoxDecoration(
           color: active ? AppColors.primary : Colors.transparent,
           borderRadius: BorderRadius.circular(8),

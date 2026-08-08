@@ -119,6 +119,40 @@ class StackingRow extends StatelessWidget {
   }
 }
 
+/// Deux champs de formulaire côte à côte, empilés sur téléphone.
+///
+/// À 360 px, deux champs partageant la ligne reçoivent ~156 px chacun : une
+/// valeur un peu longue (un numéro RCCM, une adresse) est alors tronquée
+/// pendant la saisie, et l'utilisateur ne voit plus ce qu'il tape. Empilés,
+/// chacun dispose de toute la largeur.
+class FieldPair extends StatelessWidget {
+  final Widget left;
+  final Widget right;
+  final double spacing;
+  const FieldPair({
+    super.key,
+    required this.left,
+    required this.right,
+    this.spacing = 14,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        left,
+        SizedBox(height: spacing),
+        right,
+      ]);
+    }
+    return Row(children: [
+      Expanded(child: left),
+      SizedBox(width: spacing),
+      Expanded(child: right),
+    ]);
+  }
+}
+
 /// Deux panneaux : contenu principal extensible + panneau latéral de largeur
 /// fixe. Passe en colonne quand l'écran est trop étroit.
 class ResponsiveSplit extends StatelessWidget {

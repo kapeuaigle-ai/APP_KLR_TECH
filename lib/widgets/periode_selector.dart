@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../core/theme.dart';
+import 'responsive.dart';
 
 /// Période bornée, avec un libellé lisible.
 class Periode {
@@ -106,25 +107,30 @@ class PeriodeSelector extends StatelessWidget {
         border: Border.all(color: AppColors.border),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          const Icon(Icons.date_range_rounded, size: 16, color: AppColors.primary),
-          const SizedBox(width: 8),
-          Text('Période du rapport', style: GoogleFonts.dmSans(
-              fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.text1)),
-          const Spacer(),
-          // Intervalle exact : la valeur qui sera réellement utilisée.
-          Flexible(child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: AppColors.redBg,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(selection.intervalle,
-                maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.dmSans(
-                    fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary)),
-          )),
-        ]),
+        // Titre et intervalle réclament ensemble ~320 px : sur les 328 px
+        // utiles d'un écran de 360, l'intervalle se faisait tronquer par son
+        // ellipsis — or c'est précisément la valeur qui sera utilisée, la
+        // masquer vide le bandeau de son sens. Sur téléphone il passe donc
+        // sous le titre, en entier.
+        if (isPhone(context)) ...[
+          Row(children: [
+            const Icon(Icons.date_range_rounded, size: 16, color: AppColors.primary),
+            const SizedBox(width: 8),
+            Expanded(child: Text('Période du rapport', style: GoogleFonts.dmSans(
+                fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.text1))),
+          ]),
+          const SizedBox(height: 8),
+          Align(alignment: Alignment.centerLeft, child: _Intervalle(selection.intervalle)),
+        ] else
+          Row(children: [
+            const Icon(Icons.date_range_rounded, size: 16, color: AppColors.primary),
+            const SizedBox(width: 8),
+            Text('Période du rapport', style: GoogleFonts.dmSans(
+                fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.text1)),
+            const Spacer(),
+            // Intervalle exact : la valeur qui sera réellement utilisée.
+            Flexible(child: _Intervalle(selection.intervalle)),
+          ]),
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final p in raccourcis)
@@ -145,6 +151,26 @@ class PeriodeSelector extends StatelessWidget {
   }
 }
 
+/// Pastille de l'intervalle exact retenu. Extraite parce que les deux
+/// dispositions (téléphone / bureau) la rendent à l'identique.
+class _Intervalle extends StatelessWidget {
+  final String texte;
+  const _Intervalle(this.texte);
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+    decoration: BoxDecoration(
+      color: AppColors.redBg,
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Text(texte,
+        maxLines: 1, overflow: TextOverflow.ellipsis,
+        style: GoogleFonts.dmSans(
+            fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary)),
+  );
+}
+
 class _Chip extends StatelessWidget {
   final String label;
   final bool actif;
@@ -161,7 +187,10 @@ class _Chip extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          // Même raison que pour AppFilterChip : ~36 px de haut au doigt,
+          // sous les 48 px recommandés.
+          padding: EdgeInsets.symmetric(
+              horizontal: 14, vertical: isPhone(context) ? 14 : 9),
           decoration: BoxDecoration(
             color: actif ? AppColors.primary : AppColors.bg,
             borderRadius: BorderRadius.circular(8),
