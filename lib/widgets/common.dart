@@ -107,8 +107,11 @@ class StatCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Deux cartes par ligne sur téléphone (voir StatGrid) : 22 px de padding
+    // n'en laisseraient que 112 pour le contenu d'une carte de 156.
+    final phone = isPhone(context);
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: EdgeInsets.all(phone ? 14 : 22),
       decoration: BoxDecoration(
         color: red ? AppColors.primary : AppColors.surface,
         borderRadius: BorderRadius.circular(14),
@@ -129,7 +132,7 @@ class StatCard extends StatelessWidget {
               ?badge,
             ],
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: phone ? 6 : 10),
           // ── Valeur principale en bas ─────────────────
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,

@@ -98,32 +98,129 @@ class _ProjetsScreenState extends State<ProjetsScreen> {
                   ))
                 : _showAnnules
                     ? SingleChildScrollView(
-                        child: Wrap(
-                          spacing: 16,
-                          runSpacing: 16,
-                          children: projets.map((p) => _ProjetCard(
-                            projet: p,
-                            avancement: avancements[p.id]!,
-                          )).toList(),
-                        ),
+                        child: isPhone(context)
+                            // Une colonne pleine largeur : un `Wrap` de cartes
+                            // de 264 px laisserait une gouttière inutile sur
+                            // les 328 px utiles d'un écran de 360.
+                            ? Column(children: projets.map((p) => Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: _ProjetCard(
+                                    projet: p, avancement: avancements[p.id]!),
+                              )).toList())
+                            : Wrap(
+                                spacing: 16,
+                                runSpacing: 16,
+                                children: projets.map((p) => _ProjetCard(
+                                  projet: p,
+                                  avancement: avancements[p.id]!,
+                                )).toList(),
+                              ),
                       )
-                    : SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: _colonnes.map((s) => Padding(
-                            padding: const EdgeInsets.only(right: 16),
-                            child: _KanbanColonne(
-                              statut: s,
-                              projets: parColonne[s]!,
-                              avancements: avancements,
+                    // Téléphone : les quatre colonnes deviennent quatre
+                    // sections empilées. Balayer latéralement entre colonnes
+                    // cacherait trois statuts sur quatre ; en défilant, tout
+                    // le pipeline se lit d'un seul geste. Les bandeaux sont
+                    // conservés même à zéro — savoir qu'un statut est vide
+                    // fait partie de l'information.
+                    : isPhone(context)
+                        ? SingleChildScrollView(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (final s in _colonnes)
+                                  _SectionStatut(
+                                    statut: s,
+                                    projets: parColonne[s]!,
+                                    avancements: avancements,
+                                  ),
+                              ],
                             ),
-                          )).toList(),
-                        ),
-                      ),
+                          )
+                        : SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: _colonnes.map((s) => Padding(
+                                padding: const EdgeInsets.only(right: 16),
+                                child: _KanbanColonne(
+                                  statut: s,
+                                  projets: parColonne[s]!,
+                                  avancements: avancements,
+                                ),
+                              )).toList(),
+                            ),
+                          ),
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Couleur de repère d'un statut, partagée par la colonne de bureau et la
+/// section de téléphone : un même statut garde la même pastille des deux
+/// côtés du seuil.
+const _couleursStatut = {
+  StatutProjet.aDemarrer: AppColors.text3,
+  StatutProjet.enCours: AppColors.blue,
+  StatutProjet.termineNonPaye: AppColors.orange,
+  StatutProjet.termine: AppColors.green,
+};
+
+// ─────────────────────────────────────────────────────────
+//  Section de statut (téléphone)
+//
+//  Équivalent vertical d'une colonne du Kanban : le même bandeau
+//  pastille + libellé + compteur, puis les cartes empilées en pleine
+//  largeur. Rien ne défile latéralement, donc aucun statut n'est caché.
+// ─────────────────────────────────────────────────────────
+class _SectionStatut extends StatelessWidget {
+  final StatutProjet statut;
+  final List<Projet> projets;
+  final Map<int, Avancement> avancements;
+  const _SectionStatut({
+    required this.statut,
+    required this.projets,
+    required this.avancements,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final couleur = _couleursStatut[statut] ?? AppColors.text3;
+    return Padding(
+      // Clé par statut, comme la colonne de bureau : c'est par elle qu'un
+      // test cible une section précise.
+      key: ValueKey('section-${statut.name}'),
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Container(width: 10, height: 10,
+              decoration: BoxDecoration(color: couleur, shape: BoxShape.circle)),
+          const SizedBox(width: 8),
+          Flexible(child: Text(statut.libelle,
+              style: GoogleFonts.dmSans(
+                  fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.text1),
+              overflow: TextOverflow.ellipsis)),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+            decoration: BoxDecoration(
+                color: AppColors.bg, borderRadius: BorderRadius.circular(10)),
+            child: Text('${projets.length}',
+                style: GoogleFonts.dmSans(
+                    fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.text2)),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        if (projets.isEmpty)
+          Text('Aucun projet',
+              style: GoogleFonts.dmSans(fontSize: 12, color: AppColors.text3))
+        else
+          ...projets.map((p) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _ProjetCard(projet: p, avancement: avancements[p.id]!),
+              )),
+      ]),
     );
   }
 }
@@ -137,12 +234,7 @@ class _KanbanColonne extends StatelessWidget {
   final Map<int, Avancement> avancements;
   const _KanbanColonne({required this.statut, required this.projets, required this.avancements});
 
-  static const _couleurs = {
-    StatutProjet.aDemarrer: AppColors.text3,
-    StatutProjet.enCours: AppColors.blue,
-    StatutProjet.termineNonPaye: AppColors.orange,
-    StatutProjet.termine: AppColors.green,
-  };
+  static const _couleurs = _couleursStatut;
 
   @override
   Widget build(BuildContext context) {
@@ -242,7 +334,10 @@ class _ProjetCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(10),
       onTap: () => _ouvrirFicheProjet(context, projet),
       child: Container(
-        width: 264,
+        // 264 px cale la carte dans une colonne de 280 sur bureau. Sur
+        // téléphone la carte occupe toute la largeur de sa section : figée à
+        // 264 elle laisserait une gouttière morte sur les 328 px utiles.
+        width: isPhone(context) ? double.infinity : 264,
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: Colors.white,

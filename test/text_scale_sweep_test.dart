@@ -29,15 +29,19 @@ void main() {
   const desktop = Size(1440, 900);
   const echelles = [1.0, 1.5, 2.0];
 
-  // Les huit écrans atteignables des deux côtés du seuil téléphone/bureau —
-  // Projets en est exclu ici (comme dans mobile_layout_test.dart) : il est
-  // inatteignable sur téléphone, l'état y est rabattu sur le tableau de bord
-  // avant même de construire l'écran. Couvert séparément, bureau seulement,
-  // plus bas.
+  // Les neuf écrans atteignables des deux côtés du seuil téléphone/bureau.
+  //
+  // Projets y figure désormais : il en était exclu tant qu'il était réservé
+  // au bureau (l'état était rabattu sur le tableau de bord avant même de
+  // construire l'écran). Le Kanban étant passé en lecture seule, l'écran est
+  // revenu sur téléphone sous forme de sections verticales — et doit donc
+  // tenir le balayage d'échelle des deux côtés, y compris à 200 %, où les
+  // barres d'avancement et les montants sont le plus à l'étroit.
   const screens = <(NavScreen, String)>[
     (NavScreen.dashboard,  'Tableau de bord'),
     (NavScreen.documents,  'Documents'),
     (NavScreen.clients,    'Clients'),
+    (NavScreen.projets,    'Projets'),
     (NavScreen.gantt,      'Gantt'),
     (NavScreen.suivi,      'Suivi'),
     (NavScreen.activites,  'Activités'),
@@ -113,11 +117,9 @@ void main() {
         });
       }
 
-      // Projets : bureau seulement, voir la note sur `screens` plus haut.
-      testWidgets('Projets', (tester) async {
-        await pumpApp(tester, size: desktop, echelle: echelle, screen: NavScreen.projets);
-        expect(tester.takeException(), isNull);
-      });
+      // Projets n'a plus de cas dédié ici : il fait partie de `screens`
+      // depuis son retour sur téléphone, donc la boucle ci-dessus le couvre
+      // déjà côté bureau.
 
       testWidgets('Connexion', (tester) async {
         tester.view.physicalSize = desktop;

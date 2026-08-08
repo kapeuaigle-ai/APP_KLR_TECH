@@ -34,21 +34,45 @@ double dialogWidth(BuildContext context, double preferred) =>
 
 /// Grille de cartes statistiques : répartit les cartes sur une ligne
 /// quand la largeur le permet, sinon passe sur plusieurs rangées.
+///
+/// Le seuil par carte est plus bas sur téléphone. Avec les 230 px du bureau,
+/// les 328 px utiles d'un écran de 360 ne tenaient qu'**une** colonne : les
+/// quatre cartes du tableau de bord occupaient alors près de 1 100 px de
+/// hauteur à elles seules, et il fallait défiler longtemps avant d'atteindre
+/// le premier graphique. À deux colonnes, une carte reçoit ~156 px, largeur
+/// suffisante pour un libellé court et un montant (celui-ci est déjà en
+/// `FittedBox`, il se réduit au besoin plutôt que de déborder).
 class StatGrid extends StatelessWidget {
   final List<Widget> cards;
+
+  /// Largeur minimale d'une carte sur grand écran. Sur téléphone, c'est
+  /// [phoneMinCardWidth] qui s'applique.
   final double minCardWidth;
+  final double phoneMinCardWidth;
   final double spacing;
-  const StatGrid({super.key, required this.cards, this.minCardWidth = 230, this.spacing = 16});
+
+  const StatGrid({
+    super.key,
+    required this.cards,
+    this.minCardWidth = 230,
+    this.phoneMinCardWidth = 150,
+    this.spacing = 16,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final seuil = isPhone(context) ? phoneMinCardWidth : minCardWidth;
+    // Espacement resserré sur téléphone : 16 px entre deux cartes de 156
+    // représentent une part démesurée de la largeur.
+    final gap = isPhone(context) ? 10.0 : spacing;
+
     return LayoutBuilder(builder: (context, constraints) {
       final w = constraints.maxWidth;
-      final cols = ((w + spacing) / (minCardWidth + spacing)).floor().clamp(1, cards.length);
-      final itemW = (w - spacing * (cols - 1)) / cols;
+      final cols = ((w + gap) / (seuil + gap)).floor().clamp(1, cards.length);
+      final itemW = (w - gap * (cols - 1)) / cols;
       return Wrap(
-        spacing: spacing,
-        runSpacing: spacing,
+        spacing: gap,
+        runSpacing: gap,
         children: cards.map((c) => SizedBox(width: itemW, child: c)).toList(),
       );
     });

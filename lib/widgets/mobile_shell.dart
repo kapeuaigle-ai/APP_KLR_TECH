@@ -14,31 +14,42 @@ import 'klr_logo.dart';
 //  écrans du quotidien) et une feuille « Plus » (le reste). L'état de
 //  navigation reste celui d'AppState : seul le rendu change.
 //
-//  L'écran Projets (Kanban) n'apparaît pas : quatre colonnes en
-//  glisser-déposer ne se transposent pas au doigt. Gantt, qui n'était
-//  atteignable que depuis Projets, passe donc dans « Plus ».
+//  Projets figure bien dans la barre du bas. Il en avait été retiré quand le
+//  Kanban se manipulait au glisser-déposer, geste qui ne se transpose pas au
+//  doigt ; le tableau est depuis passé en lecture seule (les colonnes se
+//  déduisent de `Avancement.calculer`), donc ce motif a disparu. C'est même
+//  l'écran le plus utile en déplacement : avancement réalisé / encaissé,
+//  échéances dépassées et relances client. Sur téléphone il se présente en
+//  sections verticales, pas en colonnes à balayer (§ projets_screen.dart).
+//
+//  Clients cède sa place dans la barre et rejoint « Plus » : on consulte
+//  l'avancement tous les jours, on modifie une fiche client rarement.
 // ─────────────────────────────────────────────────────────
 
 /// Les quatre destinations de la barre du bas, dans l'ordre.
 const _bottomItems = <(NavScreen, String, IconData)>[
   (NavScreen.dashboard, 'Bord',    Icons.grid_view_rounded),
   (NavScreen.documents, 'Docs',    Icons.description_outlined),
-  (NavScreen.clients,   'Clients', Icons.person_outline_rounded),
+  (NavScreen.projets,   'Projets', Icons.dashboard_customize_outlined),
   (NavScreen.suivi,     'Suivi',   Icons.check_box_outlined),
 ];
 
 /// Les destinations reléguées dans la feuille « Plus ».
 const _moreItems = <(NavScreen, String, IconData)>[
+  (NavScreen.clients,    'Clients',    Icons.person_outline_rounded),
   (NavScreen.gantt,      'Gantt',      Icons.bar_chart_rounded),
   (NavScreen.activites,  'Activités',  Icons.show_chart_rounded),
   (NavScreen.rapports,   'Rapports',   Icons.insert_chart_outlined_rounded),
   (NavScreen.parametres, 'Paramètres', Icons.settings_outlined),
 ];
 
-/// Écrans inaccessibles sur téléphone. Si l'état pointe dessus quand la
-/// fenêtre rétrécit, la coquille redirige plutôt que d'afficher un écran
-/// dont on ne peut plus sortir par la navigation.
-bool isPhoneUnreachable(NavScreen screen) => screen == NavScreen.projets;
+/// Écrans inaccessibles sur téléphone.
+///
+/// Plus aucun : tous les écrans de `NavScreen` ont désormais une entrée de
+/// navigation sur téléphone. La fonction est conservée parce que la coquille
+/// s'en sert pour rabattre l'état sur le tableau de bord — s'il faut à
+/// nouveau réserver un écran au bureau, c'est le seul endroit à changer.
+bool isPhoneUnreachable(NavScreen screen) => false;
 
 /// Coquille téléphone : barre haute compacte, contenu, barre du bas.
 class MobileShell extends StatelessWidget {

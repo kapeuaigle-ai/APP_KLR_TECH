@@ -47,12 +47,15 @@ void main() {
   Future<AppState> pumpApp(WidgetTester tester, {
     required Size size,
     NavScreen screen = NavScreen.dashboard,
+    /// État déjà peuplé, pour les écrans dont la mise en page dépend des
+    /// données (Projets n'affiche ses sections que s'il existe un projet).
+    AppState? state,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final state = AppState()..login('admin', 'admin');
+    state ??= AppState()..login('admin', 'admin');
     if (screen != NavScreen.dashboard) state.navigate(screen);
 
     await tester.pumpWidget(
@@ -112,8 +115,10 @@ void main() {
 
       expect(find.byType(Sidebar), findsNothing);
       expect(find.byType(AppHeader), findsNothing);
-      // Les cinq entrées de la barre du bas.
-      for (final label in ['Bord', 'Docs', 'Clients', 'Suivi', 'Plus']) {
+      // Les cinq entrées de la barre du bas. Clients a cédé sa place à
+      // Projets et vit désormais dans « Plus » : on consulte l'avancement
+      // tous les jours, on modifie une fiche client rarement.
+      for (final label in ['Bord', 'Docs', 'Projets', 'Suivi', 'Plus']) {
         expect(find.text(label), findsWidgets, reason: 'entrée « $label » absente');
       }
     });
@@ -131,9 +136,9 @@ void main() {
       final state = await pumpApp(tester, size: phone);
       expect(state.screen, NavScreen.dashboard);
 
-      await tester.tap(find.text('Clients'));
+      await tester.tap(find.text('Projets').first);
       await tester.pumpAndSettle();
-      expect(state.screen, NavScreen.clients);
+      expect(state.screen, NavScreen.projets);
 
       await tester.tap(find.text('Suivi').first);
       await tester.pumpAndSettle();
@@ -147,9 +152,9 @@ void main() {
       await tester.tap(find.text('Plus'));
       await tester.pumpAndSettle();
 
-      // Gantt doit y figurer : c'était le seul point d'entrée de Projets,
-      // écran retiré du mobile.
-      for (final label in ['Gantt', 'Activités', 'Rapports', 'Paramètres']) {
+      // Clients y figure depuis qu'il a cédé sa place à Projets dans la
+      // barre du bas.
+      for (final label in ['Clients', 'Gantt', 'Activités', 'Rapports', 'Paramètres']) {
         expect(find.text(label), findsWidgets, reason: '« $label » absent de Plus');
       }
 
@@ -157,26 +162,73 @@ void main() {
       await tester.pumpAndSettle();
       expect(state.screen, NavScreen.rapports);
     });
-  });
 
-  // ── Projets retiré ──────────────────────────────────────
-  group('écran Projets retiré du téléphone', () {
-    testWidgets('aucune entrée de navigation ne mène à Projets', (tester) async {
-      await pumpApp(tester, size: phone);
-
-      expect(find.text('Projets'), findsNothing);
+    testWidgets('« Plus » atteint bien Clients', (tester) async {
+      final state = await pumpApp(tester, size: phone);
       await tester.tap(find.text('Plus'));
       await tester.pumpAndSettle();
-      expect(find.text('Projets'), findsNothing);
+
+      await tester.tap(find.text('Clients').last);
+      await tester.pumpAndSettle();
+      expect(state.screen, NavScreen.clients);
+    });
+  });
+
+  // ── Projets accessible sur téléphone ────────────────────
+  //
+  // L'écran avait été réservé au bureau tant que le Kanban se manipulait au
+  // glisser-déposer. Le tableau est passé en lecture seule (les colonnes se
+  // déduisent de `Avancement.calculer`), donc le motif du retrait est tombé
+  // et l'écran est revenu — c'est le plus utile en déplacement : avancement,
+  // échéances dépassées, relance client.
+  group('Projets accessible sur téléphone', () {
+    testWidgets('la barre du bas y mène', (tester) async {
+      final state = await pumpApp(tester, size: phone);
+      await tester.tap(find.text('Projets').first);
+      await tester.pumpAndSettle();
+
+      expect(state.screen, NavScreen.projets);
+      expect(tester.takeException(), isNull);
     });
 
-    testWidgets('un état pointant sur Projets est rabattu sur le tableau de bord',
-        (tester) async {
+    testWidgets('un état pointant sur Projets y reste', (tester) async {
       final state = await pumpApp(tester, size: phone, screen: NavScreen.projets);
       await tester.pumpAndSettle();
 
-      expect(state.screen, NavScreen.dashboard,
-          reason: 'Projets est inatteignable sur téléphone : il faut en sortir');
+      expect(state.screen, NavScreen.projets,
+          reason: 'plus aucun écran n\'est rabattu sur le tableau de bord');
+    });
+
+    testWidgets('sections verticales sur téléphone, colonnes sur bureau',
+        (tester) async {
+      // Il faut au moins un projet : sans aucun, l'écran affiche « Aucun
+      // projet enregistré » et court-circuite les sections comme les
+      // colonnes, des deux côtés du seuil.
+      AppState avecUnProjet() => AppState()
+        ..login('admin', 'admin')
+        ..addProjet(Projet(
+          id: 1, nom: 'Fourniture ACME',
+          type: 'Fourniture de matériel', mode: ModeAvancement.quantites,
+          clientId: 5, client: 'ACME',
+          debut: DateTime(2026, 3, 1), finPrevue: DateTime(2026, 6, 30)));
+
+      await pumpApp(tester, size: phone, screen: NavScreen.projets,
+          state: avecUnProjet());
+
+      // Les quatre statuts sont empilés : rien n'est caché latéralement.
+      for (final s in ['aDemarrer', 'enCours', 'termineNonPaye', 'termine']) {
+        expect(find.byKey(ValueKey('section-$s')), findsOneWidget,
+            reason: 'section « $s » absente');
+        expect(find.byKey(ValueKey('colonne-$s')), findsNothing,
+            reason: 'la colonne de bureau ne doit pas subsister sur téléphone');
+      }
+
+      await pumpApp(tester, size: desktop, screen: NavScreen.projets,
+          state: avecUnProjet());
+      for (final s in ['aDemarrer', 'enCours', 'termineNonPaye', 'termine']) {
+        expect(find.byKey(ValueKey('colonne-$s')), findsOneWidget);
+        expect(find.byKey(ValueKey('section-$s')), findsNothing);
+      }
     });
 
     testWidgets('sur bureau Projets reste accessible', (tester) async {
