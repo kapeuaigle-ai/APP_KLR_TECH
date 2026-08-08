@@ -174,6 +174,44 @@ void main() {
     });
   });
 
+  // ── Boîtes de dialogue sur téléphone ────────────────────
+  //
+  // Les balayages d'écran ne construisent que l'arrière-plan : aucune boîte
+  // n'était jamais ouverte à 360 px. C'est ce trou qui a laissé passer un
+  // `DropdownButtonFormField` sans `isExpanded` dans le formulaire projet,
+  // lequel réclamait la largeur intrinsèque de son plus long élément et
+  // débordait de 17 px — visible seulement sur l'appareil.
+  group('boîtes de dialogue à 360 x 800', () {
+    /// Ouvre l'action principale de [screen] et vérifie que la boîte se rend
+    /// sans exception.
+    Future<void> ouvrirActionPrincipale(
+      WidgetTester tester,
+      NavScreen screen,
+      String bouton,
+    ) async {
+      await pumpApp(tester, size: phone, screen: screen);
+
+      await tester.tap(find.text(bouton).first);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull,
+          reason: 'la boîte « $bouton » déborde sur un écran de 360 px');
+    }
+
+    testWidgets('Nouveau projet', (tester) async {
+      await ouvrirActionPrincipale(tester, NavScreen.projets, 'Nouveau projet');
+      expect(find.text('NOM DU PROJET *'), findsOneWidget);
+    });
+
+    testWidgets('Nouveau client', (tester) async {
+      await ouvrirActionPrincipale(tester, NavScreen.clients, 'Nouveau client');
+    });
+
+    testWidgets('Nouvelle Créance', (tester) async {
+      await ouvrirActionPrincipale(tester, NavScreen.suivi, 'Nouvelle Créance');
+    });
+  });
+
   // ── En-tête d'écran : trois actions ─────────────────────
   //
   // Le partage à parts égales de SectionHeader convient à deux actions. À

@@ -547,6 +547,10 @@ class _FormPanel extends StatelessWidget {
           const SizedBox(height: 6),
           DropdownButtonFormField<int?>(
             initialValue: projetId,
+            // Même raison que le menu Client du formulaire projet : sans
+            // `isExpanded`, la largeur intrinsèque du plus long nom de projet
+            // fait déborder le conteneur.
+            isExpanded: true,
             decoration: _inputDeco('Aucun projet'),
             // Verrouillé : garde le projet courant même s'il ne passe plus
             // les filtres ci-dessous (client changé, projet entretemps

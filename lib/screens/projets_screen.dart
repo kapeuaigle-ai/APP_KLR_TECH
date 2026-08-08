@@ -526,7 +526,13 @@ Widget _champDate(BuildContext context, String label, DateTime valeur, ValueChan
         child: Row(children: [
           const Icon(Icons.calendar_today_outlined, size: 15, color: AppColors.text3),
           const SizedBox(width: 8),
-          Text(Fmt.jour(valeur), style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text1)),
+          // `Flexible` : la date est de largeur fixe en apparence, mais elle
+          // grandit avec l'échelle de texte du système et avec la police de
+          // repli. Sans lui, la rangée débordait de son cadre dès que le
+          // champ était étroit (deux dates côte à côte sur téléphone).
+          Flexible(child: Text(Fmt.jour(valeur),
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text1))),
         ]),
       ),
     ),
@@ -577,6 +583,13 @@ Future<void> _ouvrirFormulaireProjet(BuildContext context, AppState state, {Proj
             const SizedBox(height: 6),
             DropdownButtonFormField<int?>(
               initialValue: clientId,
+              // Sans `isExpanded`, le menu réclame la largeur intrinsèque de
+              // son plus long élément et déborde du dialogue — 17 px de trop
+              // sur un écran de 360, davantage dès qu'un client porte un nom
+              // long. Étendu, il occupe la largeur disponible et tronque
+              // proprement. Vaut aussi sur bureau : la boîte y est bornée à
+              // 440 px, qu'un nom de client peut dépasser tout autant.
+              isExpanded: true,
               decoration: _deco(ctx, 'Projet interne'),
               items: [
                 const DropdownMenuItem<int?>(value: null, child: Text('Projet interne')),
@@ -664,11 +677,14 @@ Future<void> _ouvrirFormulaireProjet(BuildContext context, AppState state, {Proj
                 ),
               ),
             const SizedBox(height: 12),
-            Row(children: [
-              Expanded(child: _champDate(ctx, 'DÉBUT', debut, (d) => setLocal(() => debut = d))),
-              const SizedBox(width: 12),
-              Expanded(child: _champDate(ctx, 'FIN PRÉVUE', finPrevue, (d) => setLocal(() => finPrevue = d))),
-            ]),
+            // Empilées sur téléphone : deux dates côte à côte ne laissent que
+            // ~145 px chacune, où l'icône et le format jj/mm/aaaa tiennent
+            // tout juste — et plus du tout à échelle de texte agrandie.
+            FieldPair(
+              spacing: 12,
+              left: _champDate(ctx, 'DÉBUT', debut, (d) => setLocal(() => debut = d)),
+              right: _champDate(ctx, 'FIN PRÉVUE', finPrevue, (d) => setLocal(() => finPrevue = d)),
+            ),
             if (erreur) ...[
               const SizedBox(height: 12),
               Text('Renseignez un nom de projet.',
