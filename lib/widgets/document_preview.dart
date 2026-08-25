@@ -210,6 +210,20 @@ class DocumentPreview extends StatelessWidget {
               // IntrinsicHeight + stretch → la case Signature prend exactement la
               // hauteur de la colonne conditions. « Signature » posé sur le bord
               // supérieur (fond blanc qui masque le trait pointillé).
+              // Filet rouge : ferme le corps du document et annonce le bloc
+              // conditions / signature. Sa hauteur est réservée par
+              // `DocumentPagination.filetHauteur` — le paginateur en tient
+              // compte, il n'ampute donc pas la place des lignes.
+              if (isLast) ...[
+                const SizedBox(height: DocumentPagination.filetMargeHaut),
+                Container(
+                  width: double.infinity,
+                  height: DocumentPagination.filetEpaisseur,
+                  color: AppColors.primary,
+                ),
+                const SizedBox(height: DocumentPagination.filetMargeBas),
+              ],
+
               if (isLast)
                 IntrinsicHeight(child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -449,7 +463,8 @@ class _PreviewTable extends StatelessWidget {
         final l = e.value;
         final even = e.key % 2 == 0;
         return Container(
-          color: even ? const Color(0xFFFAFAFA) : Colors.white,
+          // Teinte partagée avec le PDF — voir `DocumentPagination.rowAltValue`.
+          color: even ? const Color(DocumentPagination.rowAltValue) : Colors.white,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(width: 28, child: Text(l.ref, style: GoogleFonts.dmSans(fontSize: 8.5, color: AppColors.text2))),

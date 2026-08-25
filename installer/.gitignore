@@ -1,0 +1,3 @@
+# Installateurs compilés : régénérables par build_installer.ps1, et trop
+# lourds (~13 Mo chacun) pour l'historique.
+output/

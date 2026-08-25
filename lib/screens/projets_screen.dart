@@ -1082,6 +1082,25 @@ class _JalonRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Un jalon peut être en retard alors que le PROJET, lui, ne l'est pas :
+    // sa date prévue est passée et il n'est toujours pas coché, mais la fin
+    // prévue du projet reste devant. Cette situation n'a aucun effet
+    // automatique — ni sur le statut du projet, ni sur sa colonne au Kanban,
+    // qui ne regardent que `finPrevue` (voir `Avancement.calculer`). Elle
+    // n'était en revanche signalée NULLE PART : la ligne s'affichait comme
+    // n'importe quelle autre. Ce repère est donc un avertissement, pas un
+    // changement d'état : l'avancement calculé ne bouge pas d'un pouce tant
+    // que le jalon n'est pas coché.
+    final aujourdhui = DateTime.now();
+    final jour = DateTime(aujourdhui.year, aujourdhui.month, aujourdhui.day);
+    final prevu = DateTime(jalon.prevue.year, jalon.prevue.month, jalon.prevue.day);
+    final enRetard = !jalon.fait && jour.isAfter(prevu);
+    final joursRetard = jour.difference(prevu).inDays;
+
+    final poids = jalon.poids == jalon.poids.roundToDouble()
+        ? jalon.poids.toStringAsFixed(0)
+        : jalon.poids.toString();
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: Row(children: [
@@ -1095,11 +1114,24 @@ class _JalonRow extends StatelessWidget {
           Text(jalon.nom, style: GoogleFonts.dmSans(fontSize: 12.5,
               fontWeight: FontWeight.w600, color: AppColors.text1)),
           Text(
-            'Prévu le ${Fmt.jour(jalon.prevue)} — poids '
-            '${jalon.poids == jalon.poids.roundToDouble() ? jalon.poids.toStringAsFixed(0) : jalon.poids.toString()}',
-            style: GoogleFonts.dmSans(fontSize: 11, color: AppColors.text3),
+            enRetard
+                ? 'Prévu le ${Fmt.jour(jalon.prevue)} — en retard de '
+                    '$joursRetard jour${joursRetard > 1 ? 's' : ''} · poids $poids'
+                : jalon.fait
+                    ? 'Réalisé le ${Fmt.jour(jalon.realisee!)} — poids $poids'
+                    : 'Prévu le ${Fmt.jour(jalon.prevue)} — poids $poids',
+            style: GoogleFonts.dmSans(
+                fontSize: 11,
+                fontWeight: enRetard ? FontWeight.w600 : FontWeight.w400,
+                color: enRetard ? AppColors.orange : AppColors.text3),
           ),
         ])),
+        IconButton(
+          tooltip: 'Modifier',
+          icon: const Icon(Icons.edit_outlined, size: 16, color: AppColors.text3),
+          onPressed: () =>
+              _ouvrirFormulaireJalon(context, state, projet, index: index),
+        ),
         IconButton(
           tooltip: 'Supprimer',
           icon: const Icon(Icons.delete_outline, size: 17, color: AppColors.text3),
@@ -1151,10 +1183,25 @@ void _confirmerSuppressionJalon(
   );
 }
 
-Future<void> _ouvrirFormulaireJalon(BuildContext context, AppState state, Projet projet) async {
-  final nomCtrl = TextEditingController();
-  final poidsCtrl = TextEditingController(text: '1');
-  DateTime prevue = DateTime.now();
+/// Formulaire d'un jalon — création, ou correction quand [index] est fourni.
+///
+/// Un seul formulaire pour les deux gestes : leurs champs sont identiques
+/// (nom, date prévue, poids), et en tenir deux versions les ferait diverger.
+/// La correction ne touche PAS à la case « réalisé » : un jalon mal nommé
+/// devait sinon être supprimé puis ressaisi, ce qui perdait au passage sa
+/// date de réalisation.
+Future<void> _ouvrirFormulaireJalon(BuildContext context, AppState state,
+    Projet projet, {int? index}) async {
+  final edition = index != null && index >= 0 && index < projet.jalons.length;
+  final existant = edition ? projet.jalons[index] : null;
+  final nomCtrl = TextEditingController(text: existant?.nom ?? '');
+  final poidsCtrl = TextEditingController(
+      text: existant == null
+          ? '1'
+          : (existant.poids == existant.poids.roundToDouble()
+              ? existant.poids.toStringAsFixed(0)
+              : existant.poids.toString()));
+  DateTime prevue = existant?.prevue ?? DateTime.now();
   var erreur = false;
 
   await showDialog<void>(
@@ -1162,8 +1209,9 @@ Future<void> _ouvrirFormulaireJalon(BuildContext context, AppState state, Projet
     builder: (ctx) => StatefulBuilder(builder: (ctx, setLocal) => AlertDialog(
       backgroundColor: Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      title: Text('Ajouter un jalon', style: GoogleFonts.dmSans(
-          fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.text1)),
+      title: Text(edition ? 'Modifier le jalon' : 'Ajouter un jalon',
+          style: GoogleFonts.dmSans(
+              fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.text1)),
       content: SizedBox(
         width: dialogWidth(ctx, 360),
         child: SingleChildScrollView(
@@ -1195,12 +1243,19 @@ Future<void> _ouvrirFormulaireJalon(BuildContext context, AppState state, Projet
           child: Text('Annuler', style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2)),
         ),
         PrimaryBtn(
-          label: 'Ajouter', icon: Icons.add,
+          label: edition ? 'Enregistrer' : 'Ajouter',
+          icon: edition ? Icons.check : Icons.add,
           onTap: () {
             final nom = nomCtrl.text.trim();
             if (nom.isEmpty) { setLocal(() => erreur = true); return; }
             final poids = double.tryParse(poidsCtrl.text) ?? 1;
-            state.ajouterJalon(projet.id, Jalon(nom: nom, prevue: prevue, poids: poids));
+            if (edition) {
+              state.modifierJalon(projet.id, index,
+                  nom: nom, prevue: prevue, poids: poids);
+            } else {
+              state.ajouterJalon(
+                  projet.id, Jalon(nom: nom, prevue: prevue, poids: poids));
+            }
             Navigator.of(ctx).pop();
           },
         ),

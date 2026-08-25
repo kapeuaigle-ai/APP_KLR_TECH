@@ -1223,8 +1223,6 @@ class _ComptaTabState extends State<_ComptaTab> {
     super.dispose();
   }
 
-  String _fmtDate(DateTime d) => Fmt.jour(d);
-
   Future<DateTime?> _pickDate(DateTime initial) => showDatePicker(
         context: context,
         initialDate: initial,
@@ -1309,7 +1307,7 @@ class _ComptaTabState extends State<_ComptaTab> {
                         child: Row(children: [
                           const Icon(Icons.calendar_today_outlined, size: 15, color: AppColors.text3),
                           const SizedBox(width: 8),
-                          Text(_fmtDate(_date), style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text1)),
+                          Text(Fmt.jour(_date), style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text1)),
                         ]),
                       ),
                     )),
@@ -1494,18 +1492,35 @@ class _ComptaTabState extends State<_ComptaTab> {
       return estMoisCourant;
     }).toList();
 
-    // Tout engagement soldé ce mois qui n'est pas déjà compté dans une
-    // facture ci-dessus : dépenses ponctuelles, dettes et créances validées
-    // depuis l'onglet Engagements. `documentNumero` n'écarte que les
-    // engagements réellement rattachés à une facture EXISTANTE — une
-    // simple référence libre reste visible ici.
-    final numerosFactures = factures.map((f) => f.numero).toSet();
-    final reglementsMois = engagements.where((e) {
-      if (e.documentNumero != null && numerosFactures.contains(e.documentNumero)) return false;
-      if (!e.solde) return false;
-      final d = _dernierReglement(e);
-      return d != null && Comptabilite.monthKeyFromDate(d) == mois;
-    }).toList();
+    // Les MOUVEMENTS du mois : un règlement par ligne, à sa propre date.
+    //
+    // Cette liste énumérait auparavant les ENGAGEMENTS soldés dont le dernier
+    // règlement tombait dans le mois, en affichant leur montant total — deux
+    // écarts avec les chiffres du bandeau juste au-dessus, qui somment eux
+    // les règlements du mois (`Comptabilite.bilanMensuel`) :
+    //
+    //  * un règlement PARTIEL ne s'affichait nulle part. Un acompte de
+    //    400 000 F en août comptait dans REVENU ENCAISSÉ sans qu'aucune ligne
+    //    ne l'explique — le mois ne se justifiait plus ;
+    //  * une fois l'engagement soldé le mois suivant, sa ligne annonçait le
+    //    montant ENTIER (1 000 000 F) sur un mois qui n'avait vu que le solde
+    //    (600 000 F).
+    //
+    // Un règlement par ligne, montant et date du règlement : la somme des
+    // lignes entrantes vaut exactement le revenu du mois, celle des sortantes
+    // exactement les dépenses. Les factures encaissées y figurent aussi — les
+    // en écarter (l'ancien filtre sur `documentNumero`) laissait de nouveau un
+    // revenu sans contrepartie visible ; la section « Bénéfice par facture »
+    // ci-dessus répond à une autre question, elle ne double pas celle-ci.
+    final reglementsMois = <({Engagement engagement, Reglement reglement})>[];
+    for (final e in engagements) {
+      for (final r in e.reglements) {
+        if (Comptabilite.monthKeyFromDate(r.date) == mois) {
+          reglementsMois.add((engagement: e, reglement: r));
+        }
+      }
+    }
+    reglementsMois.sort((a, b) => a.reglement.date.compareTo(b.reglement.date));
 
     return Column(children: [
       _selecteurMois(moisDispo, mois, estMoisCourant),
@@ -1605,11 +1620,16 @@ class _ComptaTabState extends State<_ComptaTab> {
       // ponctuelles : depuis l'unification, une dette validée et une dépense
       // au comptant sont le même objet (un engagement sortant réglé).
       _SectionCompta(
-        titre: 'Dettes & créances réglées',
-        sousTitre: 'Réglés ce mois-ci : créances encaissées, dettes payées, et dépenses ponctuelles non rattachées à une facture.',
+        titre: 'Règlements du mois',
+        sousTitre: 'Chaque encaissement et décaissement porté à ce mois, à sa '
+            'propre date : acomptes compris. Leur somme fait exactement le '
+            'revenu et les dépenses affichés plus haut.',
         vide: reglementsMois.isEmpty,
         messageVide: 'Aucun règlement sur ce mois',
-        cartes: reglementsMois.map((e) => _reglementCard(state, e, bloque: !estMoisCourant)).toList(),
+        cartes: reglementsMois
+            .map((m) => _reglementCard(state, m.engagement, m.reglement,
+                bloque: !estMoisCourant))
+            .toList(),
         tableau: HScrollTable(minWidth: 760, child: Column(children: [
           Container(color: AppColors.bg, child: const Row(children: [
             Expanded(flex: 2, child: ThCell('TYPE')),
@@ -1624,7 +1644,8 @@ class _ComptaTabState extends State<_ComptaTab> {
           if (reglementsMois.isEmpty)
             const EmptyHint('Aucun règlement sur ce mois')
           else
-            ...reglementsMois.map((e) => _reglementRow(state, e, bloque: !estMoisCourant)),
+            ...reglementsMois.map((m) => _reglementRow(state, m.engagement,
+                m.reglement, bloque: !estMoisCourant)),
         ])),
       ),
     ]);
@@ -1696,57 +1717,81 @@ class _ComptaTabState extends State<_ComptaTab> {
     );
   }
 
-  /// Icône de suppression de la section « Dettes & créances réglées »,
-  /// gelée sur un mois clôturé (défaut 1, Lot C) : le geste reste possible,
-  /// mais uniquement depuis l'onglet Engagements, jamais par mégarde en
-  /// consultant un mois passé.
-  Widget _boutonSupprimerReglement(AppState state, Engagement e, bool bloque, double iconSize,
+  /// Icône de suppression d'une ligne de « Règlements du mois », gelée sur un
+  /// mois clôturé (défaut 1, Lot C) : le geste reste possible, mais uniquement
+  /// depuis l'onglet Engagements, jamais par mégarde en consultant un mois
+  /// passé.
+  ///
+  /// Retire LE RÈGLEMENT de la ligne, plus l'engagement entier. L'ancien
+  /// comportement effaçait, depuis une liste titrée par un mois, un objet qui
+  /// pouvait porter des règlements d'autres mois : supprimer la ligne de
+  /// septembre emportait aussi l'acompte d'août, et donc un revenu déjà
+  /// clôturé. Supprimer tout l'engagement reste possible depuis l'onglet
+  /// Engagements, où c'est explicitement ce que le menu propose.
+  Widget _boutonSupprimerReglement(
+          AppState state, Engagement e, Reglement r, bool bloque, double iconSize,
           {BoxConstraints? constraints}) =>
       IconButton(
-        tooltip: bloque ? 'Mois clôturé — modifiez depuis l\'onglet Engagements' : 'Supprimer',
+        tooltip: bloque
+            ? 'Mois clôturé — modifiez depuis l\'onglet Engagements'
+            : 'Supprimer ce règlement',
         icon: Icon(Icons.delete_outline, size: iconSize, color: AppColors.red),
         constraints: constraints,
-        onPressed: bloque ? null : () => _confirmerSuppressionEngagement(context, state, e),
+        onPressed: bloque
+            ? null
+            : () async {
+                if (await _confirmerSuppressionReglement(context, r)) {
+                  state.supprimerReglement(e.id, r.id);
+                }
+              },
       );
 
-  Widget _reglementCard(AppState state, Engagement e, {required bool bloque}) => ListCard(
-    accent: e.estEntrant ? AppColors.green : AppColors.red,
-    title: Text(e.tiers.isEmpty ? '—' : e.tiers, style: GoogleFonts.dmSans(
-      fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text1),
-      maxLines: 1, overflow: TextOverflow.ellipsis),
-    subtitle: Text('${e.estEntrant ? 'Créance' : 'Dette'} · ${e.documentNumero ?? '—'}',
-        style: GoogleFonts.dmSans(fontSize: 12.5, color: AppColors.primary)),
-    trailing: _boutonSupprimerReglement(state, e, bloque, 18,
-        constraints: const BoxConstraints(minWidth: 40, minHeight: 40)),
-    fields: [
-      ('CATÉGORIE', CardValue(e.categorie)),
-      ('MONTANT', CardValue('${e.estEntrant ? '+' : '−'} ${Fmt.money(e.montant)}',
-          bold: true, color: e.estEntrant ? AppColors.green : AppColors.red)),
-      ('RÉGLÉ LE', CardValue(_dateTexte(_dernierReglement(e)))),
-    ],
-  );
+  Widget _reglementCard(AppState state, Engagement e, Reglement r,
+          {required bool bloque}) =>
+      ListCard(
+        accent: e.estEntrant ? AppColors.green : AppColors.red,
+        title: Text(e.tiers.isEmpty ? '—' : e.tiers, style: GoogleFonts.dmSans(
+          fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text1),
+          maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text('${e.estEntrant ? 'Créance' : 'Dette'} · ${e.documentNumero ?? '—'}',
+            style: GoogleFonts.dmSans(fontSize: 12.5, color: AppColors.primary)),
+        trailing: _boutonSupprimerReglement(state, e, r, bloque, 18,
+            constraints: const BoxConstraints(minWidth: 40, minHeight: 40)),
+        fields: [
+          ('CATÉGORIE', CardValue(e.categorie)),
+          // Le montant DU RÈGLEMENT, pas celui de l'engagement : c'est cette
+          // somme-là qui est entrée en comptabilité ce mois-ci.
+          ('MONTANT', CardValue('${e.estEntrant ? '+' : '−'} ${Fmt.money(r.montant)}',
+              bold: true, color: e.estEntrant ? AppColors.green : AppColors.red)),
+          if (!e.solde)
+            ('RESTE DÛ', CardValue(Fmt.money(e.reste), color: AppColors.blue)),
+          ('RÉGLÉ LE', CardValue('${Fmt.jour(r.date)} · ${_moyenLabel(r.moyen)}')),
+        ],
+      );
 
-  Widget _reglementRow(AppState state, Engagement e, {required bool bloque}) => Container(
-    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.border))),
-    child: Row(children: [
-      Expanded(flex: 2, child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        child: Align(alignment: Alignment.centerLeft, child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-          decoration: BoxDecoration(color: AppColors.grayBg, borderRadius: BorderRadius.circular(20)),
-          child: Text(e.estEntrant ? 'Créance' : 'Dette',
-              style: GoogleFonts.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.text1)),
-        )),
-      )),
-      _cell(e.documentNumero ?? '—', flex: 3, color: AppColors.primary),
-      _cell(e.tiers.isEmpty ? '—' : e.tiers, flex: 3),
-      _cell(e.categorie, flex: 2, color: AppColors.text2),
-      _cell('${e.estEntrant ? '+' : '−'} ${Fmt.money(e.montant)}', flex: 3, bold: true,
-          color: e.estEntrant ? AppColors.green : AppColors.red),
-      _cell(_dateTexte(_dernierReglement(e)), flex: 2, color: AppColors.text2),
-      SizedBox(width: 48, child: _boutonSupprimerReglement(state, e, bloque, 16)),
-    ]),
-  );
+  Widget _reglementRow(AppState state, Engagement e, Reglement r,
+          {required bool bloque}) =>
+      Container(
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.border))),
+        child: Row(children: [
+          Expanded(flex: 2, child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            child: Align(alignment: Alignment.centerLeft, child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(color: AppColors.grayBg, borderRadius: BorderRadius.circular(20)),
+              child: Text(e.estEntrant ? 'Créance' : 'Dette',
+                  style: GoogleFonts.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.text1)),
+            )),
+          )),
+          _cell(e.documentNumero ?? '—', flex: 3, color: AppColors.primary),
+          _cell(e.tiers.isEmpty ? '—' : e.tiers, flex: 3),
+          _cell(e.categorie, flex: 2, color: AppColors.text2),
+          _cell('${e.estEntrant ? '+' : '−'} ${Fmt.money(r.montant)}', flex: 3, bold: true,
+              color: e.estEntrant ? AppColors.green : AppColors.red),
+          _cell(Fmt.jour(r.date), flex: 2, color: AppColors.text2),
+          SizedBox(width: 48, child: _boutonSupprimerReglement(state, e, r, bloque, 16)),
+        ]),
+      );
 
   /// `rebuild` vient du StatefulBuilder de la boîte : c'est lui qu'il faut
   /// rafraîchir, pas l'onglet en arrière-plan.
@@ -1805,13 +1850,8 @@ Widget _tf(TextEditingController c, String hint, {bool numeric = false, ValueCha
 // `clientId`, quand connu (un engagement entrant généré depuis une facture
 // porte le sien), fait remonter les projets de ce client en tête — un
 // engagement se rattache presque toujours à un projet de la même contrepartie.
-List<Projet> _projetsPourSelecteur(List<Projet> projets, {int? clientId, int? selectionne}) {
-  final utilisables = projets.where((p) => !p.annule || p.id == selectionne).toList();
-  if (clientId == null) return utilisables;
-  final duClient = utilisables.where((p) => p.clientId == clientId).toList();
-  final autres = utilisables.where((p) => p.clientId != clientId).toList();
-  return [...duClient, ...autres];
-}
+List<Projet> _projetsPourSelecteur(List<Projet> projets, {int? clientId, int? selectionne}) =>
+    Projet.pourSelecteur(projets, clientId: clientId, selectionne: selectionne);
 
 Widget _projetDropdown(List<Projet> projets, int? valeur, ValueChanged<int?> onChanged) => Container(
   height: 40,
@@ -1842,9 +1882,6 @@ Widget _cell(String text, {int flex = 1, Color color = AppColors.text1, bool bol
 // ── Dîme Tab (recalculée sur le bénéfice mensuel) ─────────
 class _DimeTab extends StatelessWidget {
   const _DimeTab();
-
-  String _fmtDate(DateTime d) =>
-      '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
 
   @override
   Widget build(BuildContext context) {
@@ -1904,7 +1941,7 @@ class _DimeTab extends StatelessWidget {
                   ? IconButton(
                       tooltip: 'Marquer versée',
                       icon: const Icon(Icons.check_circle_outline, size: 18, color: AppColors.green),
-                      onPressed: () => state.setDimePaid(r.monthKey, true, date: _fmtDate(DateTime.now())),
+                      onPressed: () => state.setDimePaid(r.monthKey, true, date: Fmt.jour(DateTime.now())),
                     )
                   : (r.dimePaid
                       ? IconButton(
@@ -1930,7 +1967,7 @@ class _DimeTab extends StatelessWidget {
             tooltip: 'Marquer versée',
             icon: const Icon(Icons.check_circle_outline, size: 20, color: AppColors.green),
             constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-            onPressed: () => state.setDimePaid(r.monthKey, true, date: _fmtDate(DateTime.now())),
+            onPressed: () => state.setDimePaid(r.monthKey, true, date: Fmt.jour(DateTime.now())),
           )
         : (r.dimePaid
             ? IconButton(

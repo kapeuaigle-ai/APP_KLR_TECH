@@ -28,9 +28,46 @@ class DocNumero {
     final today = '$dd/$mm/${now.year}';
     final depart = int.tryParse(startNum.trim());
     final floor = (depart == null || depart < 1) ? 1 : depart;
-    final count = sameType.where((d) => d.date == today).length + floor;
+
+    // Le compteur part du plus GRAND numéro déjà attribué aujourd'hui, pas du
+    // NOMBRE de documents du jour.
+    //
+    // Compter suffisait tant qu'aucun document ne pouvait disparaître. Depuis
+    // que la suppression existe (`AppState.supprimerDocument`), effacer un
+    // document du milieu rendait le numéro suivant COLLISIONNANT : avec P01 et
+    // P02 émis le même jour, supprimer P01 ramenait le compte à 1, donc le
+    // document suivant reprenait « P02 » — déjà porté par un document vivant.
+    //
+    // Le maximum des deux règles est retenu : un numéro au format inattendu
+    // (sauvegarde héritée, corrigée à la main) n'est pas lisible par
+    // `compteur`, mais reste compté — on ne redescend jamais en dessous de ce
+    // que l'ancienne règle garantissait.
+    var maxDuJour = 0;
+    var nbDuJour = 0;
+    for (final d in sameType) {
+      if (d.date != today) continue;
+      nbDuJour++;
+      final n = compteur(d.numero);
+      if (n != null && n > maxDuJour) maxDuJour = n;
+    }
+    final parMax = maxDuJour + 1;
+    final parCompte = nbDuJour + floor;
+    var count = parMax > parCompte ? parMax : parCompte;
+    if (count < floor) count = floor;
+
     final letter = _letters[type] ?? '';
     return '$prefix-$letter${count.toString().padLeft(2, '0')}-$dd$mm${now.year}';
+  }
+
+  /// Le compteur NN d'un numéro (`KLR-P02-08082026` → 2), ou `null` si le
+  /// format ne se laisse pas lire. Même découpage que [retype] : le préfixe
+  /// peut lui-même contenir des tirets, seuls les deux derniers segments sont
+  /// le compteur et la date.
+  static int? compteur(String numero) {
+    final parts = numero.split('-');
+    if (parts.length < 3) return null;
+    final nn = parts[parts.length - 2].replaceAll(RegExp(r'\D'), '');
+    return nn.isEmpty ? null : int.tryParse(nn);
   }
 
   /// Décline un numéro vers un autre type en gardant compteur ET date : seule la

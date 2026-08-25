@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'core/theme.dart';
@@ -24,6 +25,13 @@ import 'screens/parametres_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // DM Sans est embarquée dans les assets (voir `google_fonts/` dans
+  // pubspec.yaml) : aucune requête vers fonts.googleapis.com ne doit être
+  // tentée. Sans ce verrou, `google_fonts` télécharge la police au premier
+  // lancement — l'application dépendait donc d'internet pour ressembler à
+  // elle-même sur un poste neuf, et se rabattait en silence sur une police
+  // système hors ligne.
+  GoogleFonts.config.allowRuntimeFetching = false;
   await initializeDateFormatting('fr_FR', null);
   // Charge la sauvegarde disque avant d'afficher l'UI (fichier local, OS).
   final state = AppState(store: defaultStore());

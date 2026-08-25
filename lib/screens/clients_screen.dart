@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../core/theme.dart';
 import '../core/models.dart';
 import '../core/app_state.dart';
+import '../core/comptabilite.dart';
 import '../core/utils.dart';
 import '../widgets/common.dart';
 import '../widgets/responsive.dart';
@@ -108,6 +109,219 @@ class _ClientsScreenState extends State<ClientsScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+// ── Fiche client (lecture) ────────────────────────────────
+/// Ce que l'application sait d'un client, rassemblé : ses coordonnées, ce
+/// qu'il a déjà réglé, ce qu'il doit encore, ses documents et ses projets.
+///
+/// Ouverte au clic sur la ligne (bureau) ou sur la carte (téléphone). Avant,
+/// cliquer ouvrait directement le formulaire de MODIFICATION : on ne pouvait
+/// pas consulter un client sans se retrouver en train de l'éditer, et rien
+/// dans l'application ne montrait son historique.
+///
+/// Aucun chiffre n'est stocké — CA et reste dû sont recalculés depuis les
+/// engagements, comme partout ailleurs (voir `AppState.chiffreAffairesClient`).
+void showClientDetail(BuildContext context, Client c) {
+  showDialog<void>(
+    context: context,
+    builder: (ctx) {
+      final state = ctx.watch<AppState>();
+
+      // Le client peut disparaître pendant que la fiche est ouverte (une
+      // suppression depuis la liste derrière) : on referme plutôt que
+      // d'afficher un fantôme figé.
+      final vivant = state.clients.where((x) => x.id == c.id);
+      if (vivant.isEmpty) return const SizedBox.shrink();
+      final client = vivant.first;
+
+      final ca = state.chiffreAffairesClient(client.id);
+      final entrants = state.engagements
+          .where((e) => e.estEntrant && e.clientId == client.id && !e.annule);
+      final resteDu = entrants.fold<double>(0, (s, e) => s + e.reste);
+      final projets = state.projets.where((p) => p.clientId == client.id).toList();
+
+      // Tous types confondus, du plus récent au plus ancien — même ordre que
+      // la liste Documents.
+      final documents = [
+        for (final entree in state.documents.entries)
+          for (final d in entree.value)
+            if (d.clientId == client.id) (type: entree.key, doc: d),
+      ]..sort((a, b) {
+          final da = Comptabilite.parseJour(a.doc.date);
+          final db = Comptabilite.parseJour(b.doc.date);
+          if (da != null && db != null && da != db) return db.compareTo(da);
+          return b.doc.id.compareTo(a.doc.id);
+        });
+
+      const typeLabels = {'proforma': 'Proforma', 'facture': 'Facture', 'bl': 'BL'};
+
+      return AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Row(children: [
+          AvatarCircle(initials: client.initials, color: client.color, size: 38),
+          const SizedBox(width: 12),
+          Expanded(child: Text(client.name, style: GoogleFonts.dmSans(
+              fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.text1))),
+        ]),
+        content: SizedBox(
+          width: dialogWidth(ctx, 460),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              // Les deux chiffres qui comptent, côte à côte : ce qui est
+              // rentré, ce qui reste à rentrer.
+              Row(children: [
+                Expanded(child: _MiniStat(
+                  label: 'CA ENCAISSÉ',
+                  valeur: ca > 0 ? Fmt.money(ca) : '—',
+                  couleur: AppColors.green,
+                )),
+                const SizedBox(width: 10),
+                Expanded(child: _MiniStat(
+                  label: 'RESTE DÛ',
+                  valeur: resteDu > 0 ? Fmt.money(resteDu) : '—',
+                  couleur: resteDu > 0 ? AppColors.orange : AppColors.text3,
+                )),
+              ]),
+              const SizedBox(height: 16),
+
+              Text('COORDONNÉES', style: AppTheme.label),
+              const SizedBox(height: 8),
+              _LigneInfo('Contact', client.contact),
+              _LigneInfo('Email', client.email),
+              _LigneInfo('Téléphone', client.phone),
+              _LigneInfo('Adresse', client.address),
+
+              const SizedBox(height: 8),
+              const Divider(height: 1, color: AppColors.border),
+              const SizedBox(height: 12),
+
+              Text('DOCUMENTS (${documents.length})', style: AppTheme.label),
+              const SizedBox(height: 8),
+              if (documents.isEmpty)
+                Text('Aucun document émis pour ce client.',
+                    style: GoogleFonts.dmSans(fontSize: 12.5, color: AppColors.text3))
+              else
+                ...documents.take(6).map((e) => Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(children: [
+                    SizedBox(width: 62, child: Text(typeLabels[e.type] ?? e.type,
+                        style: GoogleFonts.dmSans(fontSize: 11.5, color: AppColors.text3))),
+                    Expanded(child: Text(e.doc.numero, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.dmSans(fontSize: 12.5,
+                            fontWeight: FontWeight.w600, color: AppColors.primary))),
+                    const SizedBox(width: 8),
+                    Text(e.doc.montant > 0 ? Fmt.money(e.doc.montant) : '—',
+                        style: GoogleFonts.dmSans(fontSize: 12.5,
+                            fontWeight: FontWeight.w600, color: AppColors.text1)),
+                  ]),
+                )),
+              if (documents.length > 6)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                      '… et ${documents.length - 6} autres, dans l\'onglet Documents.',
+                      style: GoogleFonts.dmSans(fontSize: 11.5, color: AppColors.text3)),
+                ),
+
+              const SizedBox(height: 12),
+              const Divider(height: 1, color: AppColors.border),
+              const SizedBox(height: 12),
+
+              Text('PROJETS (${projets.length})', style: AppTheme.label),
+              const SizedBox(height: 8),
+              if (projets.isEmpty)
+                Text('Aucun projet rattaché à ce client.',
+                    style: GoogleFonts.dmSans(fontSize: 12.5, color: AppColors.text3))
+              else
+                ...projets.map((p) => Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(children: [
+                    Expanded(child: Text(p.nom, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.dmSans(fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: p.annule ? AppColors.text3 : AppColors.text1))),
+                    const SizedBox(width: 8),
+                    Text(
+                        p.annule
+                            ? 'Annulé'
+                            : '${Fmt.jour(p.debut)} → ${Fmt.jour(p.finPrevue)}',
+                        style: GoogleFonts.dmSans(fontSize: 11.5, color: AppColors.text3)),
+                  ]),
+                )),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              showClientDialog(context, existing: client);
+            },
+            icon: const Icon(Icons.edit_outlined, size: 16, color: AppColors.primary),
+            label: Text('Modifier', style: GoogleFonts.dmSans(
+                fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.primary)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text('Fermer', style: GoogleFonts.dmSans(
+                fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text2)),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// Une paire libellé / valeur de la fiche. Une valeur vide affiche « — »
+/// plutôt que de faire disparaître la ligne : l'absence d'email est une
+/// information en soi, et une fiche à géométrie variable se relit mal.
+class _LigneInfo extends StatelessWidget {
+  final String label;
+  final String valeur;
+  const _LigneInfo(this.label, this.valeur);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(width: 92, child: Text(label,
+            style: GoogleFonts.dmSans(fontSize: 12.5, color: AppColors.text3))),
+        Expanded(child: Text(valeur.trim().isEmpty ? '—' : valeur,
+            style: GoogleFonts.dmSans(fontSize: 12.5,
+                fontWeight: FontWeight.w500, color: AppColors.text1))),
+      ]),
+    );
+  }
+}
+
+/// Encadré chiffré de la fiche. Volontairement plus sobre que `StatCard`,
+/// dimensionnée pour une page : deux de ces cartes-là rempliraient à elles
+/// seules la hauteur utile d'une boîte de dialogue.
+class _MiniStat extends StatelessWidget {
+  final String label, valeur;
+  final Color couleur;
+  const _MiniStat({required this.label, required this.valeur, required this.couleur});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(label, style: AppTheme.label),
+        const SizedBox(height: 4),
+        Text(valeur, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.dmSans(fontSize: 14, fontWeight: FontWeight.w800, color: couleur)),
+      ]),
     );
   }
 }
@@ -319,7 +533,8 @@ class _ClientCard extends StatelessWidget {
         if (c.phone.isNotEmpty) ('TÉLÉPHONE', CardValue(c.phone)),
         ('CA TOTAL', CardValue(ca > 0 ? Fmt.money(ca) : '—', bold: true)),
       ],
-      onTap: () => showClientDialog(context, existing: c),
+      // Consulter d'abord ; « Modifier » est dans la fiche et dans le menu.
+      onTap: () => showClientDetail(context, c),
     );
   }
 }
@@ -345,39 +560,48 @@ class _ClientRowState extends State<_ClientRow> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: AnimatedContainer(
+      cursor: SystemMouseCursors.click,
+      // Toute la ligne ouvre la fiche du client — sauf la colonne du menu,
+      // qui capte ses propres clics. `behavior: opaque` fait compter les
+      // zones vides entre les colonnes comme cible, sinon seul le texte
+      // serait cliquable et le clic « à côté » ne ferait rien.
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => showClientDetail(context, c),
+        child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
         decoration: BoxDecoration(
           color: _hovered ? const Color(0xFFFAFAFB) : AppColors.surface,
           border: widget.isLast ? null : const Border(bottom: BorderSide(color: AppColors.border)),
         ),
-        child: Row(children: [
-          Expanded(flex: 4, child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-            child: Row(children: [
-              AvatarCircle(initials: c.initials, color: c.color, size: 36),
-              const SizedBox(width: 12),
-              Expanded(child: Text(c.name, style: GoogleFonts.dmSans(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.text1), overflow: TextOverflow.ellipsis)),
-            ]),
-          )),
-          Expanded(flex: 3, child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Text(c.contact, style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2), overflow: TextOverflow.ellipsis),
-          )),
-          Expanded(flex: 4, child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Text(c.email, style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2), overflow: TextOverflow.ellipsis),
-          )),
-          Expanded(flex: 3, child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Text(c.phone, maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2)),
-          )),
-          Expanded(flex: 3, child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Text(widget.ca > 0 ? Fmt.money(widget.ca) : '—', maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text1)),
-          )),
+          child: Row(children: [
+            Expanded(flex: 4, child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+              child: Row(children: [
+                AvatarCircle(initials: c.initials, color: c.color, size: 36),
+                const SizedBox(width: 12),
+                Expanded(child: Text(c.name, style: GoogleFonts.dmSans(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.text1), overflow: TextOverflow.ellipsis)),
+              ]),
+            )),
+            Expanded(flex: 3, child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Text(c.contact, style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2), overflow: TextOverflow.ellipsis),
+            )),
+            Expanded(flex: 4, child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Text(c.email, style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2), overflow: TextOverflow.ellipsis),
+            )),
+            Expanded(flex: 3, child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Text(c.phone, maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2)),
+            )),
+            Expanded(flex: 3, child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Text(widget.ca > 0 ? Fmt.money(widget.ca) : '—', maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text1)),
+            )),
           SizedBox(width: 48, child: _clientActionMenu(context, c)),
-        ]),
+          ]),
+        ),
       ),
     );
   }

@@ -25,7 +25,9 @@ class PdfGenerator {
   static const _grey2  = PdfColor.fromInt(0xFF6B7280);
   static const _grey3  = PdfColor.fromInt(0xFF9CA3AF);
   static const _bgBox  = PdfColor.fromInt(0xFFF7F7F7);
-  static const _rowAlt = PdfColor.fromInt(0xFFFAFAFA);
+  // Même teinte que l'aperçu à l'écran : la valeur vit dans
+  // `DocumentPagination.rowAltValue`, jamais recopiée ici.
+  static const _rowAlt = PdfColor.fromInt(DocumentPagination.rowAltValue);
   static const _border = PdfColor.fromInt(0xFFE5E7EB);
   static const _bgFoot = PdfColor.fromInt(0xFFF8F8F8);
 
@@ -440,6 +442,21 @@ class PdfGenerator {
                   pw.Align(alignment: pw.Alignment.center,
                     child: pw.Text('- Page ${i + 1} / $total -',
                         style: _ts(7.5, color: _grey3))),
+
+                // Filet rouge : ferme le corps du document et annonce le
+                // bloc conditions / signature. Épaisseur et marges viennent
+                // de `DocumentPagination`, qui réserve aussi sa hauteur dans
+                // le budget de pagination — aperçu et PDF le dessinent donc
+                // exactement au même endroit.
+                if (isLast) ...[
+                  pw.SizedBox(height: DocumentPagination.filetMargeHaut),
+                  pw.Container(
+                    width: double.infinity,
+                    height: DocumentPagination.filetEpaisseur,
+                    color: _red,
+                  ),
+                  pw.SizedBox(height: DocumentPagination.filetMargeBas),
+                ],
 
                 // Conditions + Signature (dernière page)
                 if (isLast) _conditionsRow(conditions, settings.warranty, bold, reg, sigImage, settings.signatureLabel),

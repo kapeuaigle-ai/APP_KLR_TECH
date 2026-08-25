@@ -61,6 +61,17 @@ flutter:
 
   assets:
     - assets/logo/
+    # DM Sans embarquée. `google_fonts` va autrement chercher la police sur
+    # fonts.googleapis.com au PREMIER lancement et la met en cache : sur le
+    # poste du manager, hors ligne ou derrière un pare-feu d'entreprise,
+    # l'application se rabattait silencieusement sur une police système et ne
+    # ressemblait plus à ses propres documents PDF. Déposés ici sous les noms
+    # exacts de l'API Google Fonts, ces fichiers sont trouvés dans les assets
+    # et plus aucune requête réseau n'est tentée (voir
+    # `GoogleFonts.config.allowRuntimeFetching = false` dans main.dart).
+    # DM Sans est sous licence SIL Open Font License 1.1 — redistribution
+    # autorisée, voir google_fonts/OFL.txt.
+    - google_fonts/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

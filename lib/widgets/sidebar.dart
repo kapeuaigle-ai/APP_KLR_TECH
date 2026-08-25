@@ -203,7 +203,7 @@ class _UserProfile extends StatelessWidget {
           border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.07))),
         ),
         child: Column(children: [
-          Tooltip(message: 'Kapeu Aigle — Directeur Tech', child: avatar),
+          Tooltip(message: 'Kra Lucien — Manager', child: avatar),
           const SizedBox(height: 4),
           logout,
         ]),
@@ -223,8 +223,8 @@ class _UserProfile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Kapeu Aigle', style: GoogleFonts.dmSans(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
-                Text('Directeur Tech', style: GoogleFonts.dmSans(color: AppColors.text2, fontSize: 11)),
+                Text('Kra Lucien', style: GoogleFonts.dmSans(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
+                Text('Manager', style: GoogleFonts.dmSans(color: AppColors.text2, fontSize: 11)),
               ],
             ),
           ),

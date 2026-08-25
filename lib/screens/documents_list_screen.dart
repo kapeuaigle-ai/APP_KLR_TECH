@@ -313,31 +313,25 @@ class _DocActions {
                   // Seule la proforma se modifie : facture et BL en sont dérivés
                   // automatiquement à la validation.
                   //
-                  // Une proforma déjà VALIDÉE ne s'ouvre plus en édition : sa
-                  // facture, son BL et sa créance sont figés sur son contenu
-                  // (défaut critique, revue Lot D) — la modifier ici les
-                  // désynchroniserait silencieusement. Le bouton reste visible
-                  // (pas de contrôle mort) mais explique pourquoi au lieu de
-                  // naviguer ; « Dévalider », dans la fiche détail, est
-                  // l'échappatoire tant qu'aucun règlement n'est enregistré.
+                  // Une proforma déjà VALIDÉE ne s'ouvre pas directement en
+                  // édition : sa facture, son BL et sa créance sont figés sur
+                  // son contenu (défaut critique, revue Lot D) — la modifier
+                  // telle quelle les désynchroniserait silencieusement.
+                  //
+                  // Mais « Modifier » n'est plus une impasse : il propose la
+                  // dévalidation, explique ce qu'elle emporte, et rouvre la
+                  // proforma dans la foulée. Se tromper en validant est le
+                  // geste le plus courant à rattraper ; renvoyer le manager
+                  // chercher « Dévalider » dans une autre fiche par un simple
+                  // message le laissait sans issue visible.
                   if (type == 'proforma')
                     TextButton.icon(
                       onPressed: () {
                         if (doc.statut == 'validee') {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                            content: const Text(
-                              'Proforma validée : la facture et le BL déjà émis en '
-                              'dépendent, elle ne peut plus être modifiée. Utilisez '
-                              '« Dévalider » (tant qu\'aucun règlement n\'est '
-                              'enregistré) pour la corriger.',
-                              style: TextStyle(fontSize: 13),
-                            ),
-                            backgroundColor: AppColors.orange,
-                            duration: const Duration(seconds: 6),
-                            behavior: SnackBarBehavior.floating,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                            margin: const EdgeInsets.all(16),
-                          ));
+                          Navigator.of(ctx).pop();
+                          _confirmerDevalidationProforma(
+                              context, context.read<AppState>(), doc,
+                              puisModifier: true);
                           return;
                         }
                         Navigator.of(ctx).pop();
@@ -615,7 +609,6 @@ class _StatutValideeSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final peut = state.peutDevaliderProforma(doc.id);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('PROFORMA VALIDÉE', style: AppTheme.label),
       const SizedBox(height: 8),
@@ -625,55 +618,128 @@ class _StatutValideeSection extends StatelessWidget {
         'peut plus être modifiée ni changer de statut directement.',
         style: GoogleFonts.dmSans(fontSize: 11.5, color: AppColors.text3, height: 1.4),
       ),
+      const SizedBox(height: 6),
+      Text(
+        'Validée par erreur ? « Dévalider » retire la facture, le BL et la '
+        'créance, et rend la proforma à nouveau modifiable.',
+        style: GoogleFonts.dmSans(fontSize: 11.5, color: AppColors.text3, height: 1.4),
+      ),
       const SizedBox(height: 10),
-      if (!peut)
-        Text(
-          'Dévalidation impossible : un règlement a déjà été enregistré sur la '
-          'créance associée. L\'argent a bougé, ce document ne peut plus être '
-          'défait — la correction se fait ailleurs (avoir, ajustement en '
-          'comptabilité).',
-          style: GoogleFonts.dmSans(fontSize: 11.5, color: AppColors.red, height: 1.4),
-        )
-      else
-        GestureDetector(
-          onTap: () {
-            Navigator.of(context).pop(); // ferme cette fiche détail
-            _confirmerDevalidationProforma(outerContext, state, doc);
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: AppColors.bg,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: AppColors.red),
-            ),
-            child: Text('Dévalider', style: GoogleFonts.dmSans(
-                fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.red)),
+      // Toujours proposé, même quand un règlement bloque la dévalidation :
+      // c'est `_confirmerDevalidationProforma` qui explique alors POURQUOI et
+      // où aller. Un bouton absent, remplacé par un paragraphe rouge, laissait
+      // le manager devant un constat sans geste à faire.
+      GestureDetector(
+        onTap: () {
+          Navigator.of(context).pop(); // ferme cette fiche détail
+          _confirmerDevalidationProforma(outerContext, state, doc);
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: AppColors.bg,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: AppColors.red),
           ),
+          child: Text('Dévalider', style: GoogleFonts.dmSans(
+              fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.red)),
         ),
+      ),
     ]);
   }
 }
 
-/// Dévalider une proforma retire la facture, le BL et la créance qu'elle a
-/// générés, et la ramène à « en cours ». Bouton non affiché si un règlement
-/// existe déjà (voir `_StatutValideeSection`), donc pas besoin de revérifier
-/// ici — mais `AppState.devaliderProforma` referait le contrôle de toute
-/// façon si jamais cet appel venait d'ailleurs. Même cérémonie que
-/// `_confirmerSuppressionProjet` dans projets_screen.dart : la confirmation
-/// nomme concrètement ce qui va disparaître.
-void _confirmerDevalidationProforma(BuildContext context, AppState state, DocumentItem doc) {
+/// Dévalidation d'une proforma : l'échappatoire quand on a validé par erreur.
+///
+/// Retire la facture, le bon de livraison et la créance que la validation
+/// avait générés, et ramène la proforma à « en cours » — donc modifiable.
+///
+/// Le projet auquel elle est rattachée se remet à jour de lui-même : son
+/// avancement financier, son montant attendu et sa marge sont DÉRIVÉS des
+/// engagements (`Avancement.calculer`), jamais stockés. Retirer la créance
+/// suffit donc à défaire l'effet de la validation sur le projet, sans avoir à
+/// y toucher. La proforma, elle, reste rattachée au même projet : c'est bien
+/// à lui qu'elle appartient, seule sa VALIDATION est annulée.
+///
+/// [puisModifier] enchaîne sur l'écran d'édition. C'est le parcours du bouton
+/// « Modifier » d'une proforma validée, qui se contentait auparavant d'un
+/// message renvoyant le manager chercher « Dévalider » ailleurs — une impasse
+/// pour le geste le plus courant à rattraper : une validation par mégarde.
+void _confirmerDevalidationProforma(BuildContext context, AppState state,
+    DocumentItem doc, {bool puisModifier = false}) {
+  // Un règlement est déjà encaissé sur la créance : de l'argent a réellement
+  // circulé. Défaire la validation le ferait disparaître de la comptabilité
+  // d'un mois peut-être déjà clôturé, dont la dîme est peut-être versée. On
+  // refuse — mais en disant où aller, plutôt que de laisser sur un constat.
+  if (!state.peutDevaliderProforma(doc.id)) {
+    final gen = state.docsGeneresPourProforma(doc);
+    final regle = gen.engagement?.regle ?? 0;
+    showDialog<void>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Text('Un règlement bloque la dévalidation', style: GoogleFonts.dmSans(
+            fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.text1)),
+        content: SizedBox(
+          width: dialogWidth(dctx, 420),
+          child: SingleChildScrollView(
+            child: Text(
+              '${Fmt.money(regle)} ont déjà été encaissés sur la créance de '
+              'cette proforma. Cet argent est entré en comptabilité : le '
+              'retirer d\'ici fausserait un mois peut-être déjà clôturé.\n\n'
+              'Si le règlement a été saisi par erreur : Suivi → Engagements → '
+              'menu de la créance → « Corriger un règlement », retirez-le, '
+              'puis revenez dévalider.\n\n'
+              'Si l\'argent a réellement été reçu, la proforma est juste : la '
+              'correction se fait par un avoir ou un ajustement en '
+              'comptabilité, jamais en réécrivant l\'historique.',
+              style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2, height: 1.45),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dctx).pop(),
+            child: Text('J\'ai compris', style: GoogleFonts.dmSans(
+                fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text2)),
+          ),
+        ],
+      ),
+    );
+    return;
+  }
+
   final gen = state.docsGeneresPourProforma(doc);
   final parts = <String>[
     if (gen.facture != null) 'la facture ${gen.facture!.numero}',
     if (gen.bl != null) 'le bon de livraison ${gen.bl!.numero}',
     if (gen.engagement != null) 'la créance de ${Fmt.money(gen.engagement!.montant)}',
   ];
-  final message = parts.isEmpty
-      ? 'Aucune facture, aucun BL ni aucune créance n\'ont été retrouvés pour '
-        'cette proforma : elle repassera simplement en cours.'
-      : '${parts.join(', ')} seront supprimés. La proforma « ${doc.numero} » '
-        'repassera en cours.';
+
+  // Nom du projet, quand la proforma en a un : le manager doit savoir que les
+  // chiffres de CE projet vont bouger, pas seulement ceux de la comptabilité.
+  final match = doc.projetId == null
+      ? const Iterable<Projet>.empty()
+      : state.projets.where((p) => p.id == doc.projetId);
+  final projetNom = match.isEmpty ? null : match.first.nom;
+
+  final buffer = StringBuffer();
+  if (parts.isEmpty) {
+    buffer.write('Aucune facture, aucun BL ni aucune créance n\'ont été '
+        'retrouvés pour cette proforma : elle repassera simplement en cours.');
+  } else {
+    buffer.write('${parts.join(', ')} seront supprimés définitivement.\n\n'
+        'La proforma « ${doc.numero} » repassera en cours'
+        '${puisModifier ? ' et s\'ouvrira en modification' : ''}. '
+        'Son numéro ne change pas : la revalider plus tard redonnera '
+        'exactement les mêmes numéros de facture et de bon de livraison.');
+  }
+  if (projetNom != null && gen.engagement != null) {
+    buffer.write('\n\nProjet « $projetNom » : la créance de '
+        '${Fmt.money(gen.engagement!.montant)} sort de son montant attendu ; '
+        'son avancement financier et sa marge sont recalculés en conséquence.');
+  }
 
   showDialog<void>(
     context: context,
@@ -682,7 +748,13 @@ void _confirmerDevalidationProforma(BuildContext context, AppState state, Docume
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       title: Text('Dévalider cette proforma ?', style: GoogleFonts.dmSans(
           fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.text1)),
-      content: Text(message, style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2, height: 1.4)),
+      content: SizedBox(
+        width: dialogWidth(dctx, 420),
+        child: SingleChildScrollView(
+          child: Text(buffer.toString(),
+              style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2, height: 1.45)),
+        ),
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dctx).pop(),
@@ -690,10 +762,18 @@ void _confirmerDevalidationProforma(BuildContext context, AppState state, Docume
         ),
         TextButton(
           onPressed: () {
-            state.devaliderProforma(doc.id);
+            final ok = state.devaliderProforma(doc.id);
             Navigator.of(dctx).pop();
+            if (!ok || !puisModifier) return;
+            // Rouvrir la proforma telle qu'elle est MAINTENANT : l'instance
+            // `doc` capturée plus haut porte encore `statut: 'validee'`, et
+            // `startEditProforma` refuserait de l'ouvrir.
+            final maj = state.documents['proforma']!.where((d) => d.id == doc.id);
+            if (maj.isNotEmpty) state.startEditProforma(maj.first);
           },
-          child: Text('Dévalider', style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.red)),
+          child: Text(puisModifier ? 'Dévalider et modifier' : 'Dévalider',
+              style: GoogleFonts.dmSans(
+                  fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.red)),
         ),
       ],
     ),

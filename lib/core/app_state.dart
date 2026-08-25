@@ -789,6 +789,27 @@ class AppState extends ChangeNotifier {
     _emit();
   }
 
+  /// Corrige un jalon existant : son nom, sa date prévue, son poids.
+  ///
+  /// Ne touche pas à `realisee` — cocher ou décocher reste le geste de
+  /// `marquerJalon`. Un jalon mal nommé ou mal daté devait sinon être
+  /// supprimé puis ressaisi, ce qui perdait au passage sa date de
+  /// réalisation s'il était déjà coché.
+  ///
+  /// Un poids nul ou négatif est ramené à 1 : c'est le dénominateur de
+  /// l'avancement par jalons (`Avancement._physique`), un projet dont tous
+  /// les poids valent 0 n'aurait plus d'avancement calculable.
+  void modifierJalon(int projetId, int index,
+      {required String nom, required DateTime prevue, required double poids}) {
+    final p = _projet(projetId);
+    if (p == null || index < 0 || index >= p.jalons.length) return;
+    final j = p.jalons[index];
+    j.nom = nom;
+    j.prevue = prevue;
+    j.poids = poids > 0 ? poids : 1;
+    _emit();
+  }
+
   void supprimerJalon(int projetId, int index) {
     final p = _projet(projetId);
     if (p == null || index < 0 || index >= p.jalons.length) return;

@@ -82,6 +82,18 @@ class DocumentPagination {
   static const _designationW = _contentW - 2 * tableHPad - _fixedCols;
   static const _designationWBl = _contentW - 2 * tableHPad - _fixedColsBl;
 
+  /// Fond des rangées PAIRES du tableau de lignes (zébrures). Partagé par
+  /// l'aperçu et le PDF, comme la géométrie ci-dessus : une valeur par
+  /// support les ferait diverger au premier ajustement.
+  ///
+  /// Donné en entier plutôt qu'en `Color` : le générateur PDF ne connaît pas
+  /// `dart:ui` et construit son propre `PdfColor.fromInt`.
+  ///
+  /// Était 0xFFFAFAFA — 2 % plus sombre que le blanc, soit une différence
+  /// que l'œil ne distinguait pas : les zébrures ne remplissaient plus leur
+  /// office (suivre une ligne du regard jusqu'au montant, à droite).
+  static const rowAltValue = 0xFFF1F3F8;
+
   // Marge de sécurité : absorbe les petits écarts entre le modèle de hauteur et
   // la mise en page réelle, pour ne jamais déborder d'un cheveu.
   static const _safety = 12.0;
@@ -197,8 +209,20 @@ class DocumentPagination {
         _h(warranty, 6, height: 1.25, maxWidth: leftColW);
   }
 
+  // ── Filet rouge de bas de page ────────────────────────
+  // Trait fin posé juste au-dessus du bloc conditions + signature de la
+  // dernière page. Épaisseur et marges partagées aperçu ⇄ PDF, comme le reste
+  // de la géométrie : c'est aussi ce qui permet à `_conditionsH` d'en tenir
+  // compte, sans quoi le paginateur budgéterait 19 px de moins que ce que la
+  // page dessine réellement et le bloc du bas déborderait sur les documents
+  // les plus chargés.
+  static const filetEpaisseur = 0.8;
+  static const filetMargeHaut = 10.0;
+  static const filetMargeBas = 8.0;
+  static const filetHauteur = filetMargeHaut + filetEpaisseur + filetMargeBas;
+
   static double _conditionsH(DocumentContext c) =>
-      7 + conditionsLeftHeight(c.conditions, c.warranty); // +7 : étiquette Signature
+      filetHauteur + 7 + conditionsLeftHeight(c.conditions, c.warranty); // +7 : étiquette Signature
 
   static double _pageNumH() => _h('— Page 1 / 2 —', 7.5);
 

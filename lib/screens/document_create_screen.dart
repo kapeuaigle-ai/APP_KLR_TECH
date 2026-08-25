@@ -558,12 +558,15 @@ class _FormPanel extends StatelessWidget {
             // entrée de la liste.
             items: [
               const DropdownMenuItem<int?>(value: null, child: Text('Aucun projet')),
-              // Les projets du client sélectionné d'abord, puis les autres :
-              // une proforma se rattache presque toujours à un projet du
-              // même client.
-              ...projets
-                  .where((p) => p.id == projetId ||
-                      (!p.annule && (clientId == null || p.clientId == clientId)))
+              // Les projets du client sélectionné d'abord, puis LES AUTRES :
+              // c'est ce que promettait déjà ce commentaire, mais le code
+              // filtrait au lieu de trier (`p.clientId == clientId`). Un
+              // projet interne, ou d'un autre client, disparaissait donc du
+              // menu dès qu'un client était choisi — et le manager n'avait
+              // plus que « Aucun projet » à sélectionner. Règle unique
+              // désormais, partagée avec les boîtes de Suivi.
+              ...Projet.pourSelecteur(projets,
+                      clientId: clientId, selectionne: projetId)
                   .map((p) => DropdownMenuItem<int?>(value: p.id, child: Text(p.nom))),
             ],
             // Une proforma validée a déjà produit sa facture, son BL et son

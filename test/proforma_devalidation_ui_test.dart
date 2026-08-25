@@ -132,7 +132,13 @@ void main() {
         expect(state.engagements, isEmpty);
       });
 
-      testWidgets('un règlement déjà enregistré bloque la dévalidation, sans bouton',
+      // Un règlement encaissé interdit toujours la dévalidation — mais le
+      // bouton reste OFFERT et explique pourquoi, au lieu de disparaître au
+      // profit d'un paragraphe rouge. Un constat sans geste laissait le
+      // manager sans rien à faire ; ici il apprend où retirer un règlement
+      // saisi par erreur, et l'invariant ne bouge pas : l'argent réellement
+      // encaissé reste en comptabilité.
+      testWidgets('un règlement enregistré bloque la dévalidation, en disant où aller',
           (tester) async {
         surPhone ? phone(tester) : desktop(tester);
         addTearDown(tester.view.reset);
@@ -144,8 +150,18 @@ void main() {
         await tester.pumpAndSettle();
         await ouvrirFicheDetail(tester, surPhone: surPhone);
 
-        expect(find.text('Dévalider'), findsNothing);
-        expect(find.textContaining('Dévalidation impossible'), findsOneWidget);
+        expect(find.text('Dévalider'), findsOneWidget);
+        await tester.tap(find.text('Dévalider'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Un règlement bloque la dévalidation'), findsOneWidget);
+        expect(find.textContaining('Corriger un règlement'), findsOneWidget);
+
+        // Rien n'a bougé : la proforma reste validée, la créance garde son
+        // règlement.
+        expect(state.documents['proforma']!.first.statut, 'validee');
+        expect(state.documents['facture'], hasLength(1));
+        expect(state.engagements.first.reglements, hasLength(1));
       });
     });
   }
@@ -157,7 +173,12 @@ void main() {
   // Imprimer / Télécharger) déborde déjà à 360 px sur un document ordinaire,
   // avant même ce correctif ; hors sujet ici, signalé séparément.
   group('« Modifier » sur une proforma validée', () {
-    testWidgets('explique le verrou au lieu d\'ouvrir l\'écran d\'édition', (tester) async {
+    // « Modifier » n'ouvre toujours pas l'écran d'édition directement — mais
+    // ce n'est plus une impasse : il PROPOSE la dévalidation, dit ce qu'elle
+    // emporte, et rouvre la proforma une fois défaite. Valider par erreur est
+    // le geste le plus courant à rattraper.
+    testWidgets('propose la dévalidation au lieu de renvoyer un message',
+        (tester) async {
       desktop(tester);
       addTearDown(tester.view.reset);
 
@@ -171,12 +192,26 @@ void main() {
 
       expect(find.text('Modifier'), findsOneWidget);
       await tester.tap(find.text('Modifier'));
-      await tester.pump(); // affiche le SnackBar sans attendre sa disparition
+      await tester.pumpAndSettle();
 
-      expect(find.textContaining('ne peut plus être modifiée'), findsOneWidget);
-      // L'écran d'édition ne s'est pas ouvert.
+      // La boîte nomme concrètement ce qui va disparaître.
+      expect(find.text('Dévalider cette proforma ?'), findsOneWidget);
+      expect(find.textContaining('KLR-F01-25072026'), findsOneWidget);
+
+      // Tant qu'on n'a pas confirmé, rien n'a bougé.
       expect(state.creating, isFalse);
-      expect(state.editingProforma, isNull);
+      expect(state.documents['facture'], hasLength(1));
+
+      await tester.tap(find.text('Dévalider et modifier'));
+      await tester.pumpAndSettle();
+
+      // Défaite ET rouverte en modification, d'un seul geste.
+      expect(state.documents['proforma']!.first.statut, 'cours');
+      expect(state.documents['facture'], isEmpty);
+      expect(state.documents['bl'], isEmpty);
+      expect(state.engagements, isEmpty);
+      expect(state.creating, isTrue);
+      expect(state.editingProforma?.id, 900);
     });
   });
 

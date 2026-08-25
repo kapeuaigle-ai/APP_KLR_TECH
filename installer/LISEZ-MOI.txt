@@ -1,0 +1,60 @@
+KLR TECH - Gestion
+Version 1.0.0 - version de test, sans installation
+
+--------------------------------------------------------------------
+LANCER L'APPLICATION
+--------------------------------------------------------------------
+
+1. Decompressez ce dossier entierement, quelque part sur le disque
+   (Bureau, Documents, peu importe).
+
+   IMPORTANT : ne lancez pas l'application depuis l'archive ZIP sans
+   l'avoir decompressee. Windows l'ouvrirait dans un dossier temporaire
+   et elle ne trouverait pas ses fichiers.
+
+2. Ouvrez le dossier decompresse et double-cliquez sur :
+
+       klr_tech_app.exe
+
+3. Windows peut afficher un ecran bleu "Windows a protege votre
+   ordinateur". C'est normal : le programme n'est pas signe
+   numeriquement. Cliquez sur "Informations complementaires", puis sur
+   "Executer quand meme".
+
+--------------------------------------------------------------------
+SE CONNECTER
+--------------------------------------------------------------------
+
+   Identifiant : admin
+   Mot de passe : admin
+
+A changer depuis Parametres > Securite. L'ecran affiche une alerte
+tant que l'acces d'usine est en place.
+
+--------------------------------------------------------------------
+VOS DONNEES
+--------------------------------------------------------------------
+
+Tout ce que vous saisissez (clients, documents, projets, comptabilite)
+est enregistre automatiquement dans :
+
+   %APPDATA%\ci.klrtech\klr_tech_app\klr_data.json
+
+Ce fichier est HORS du dossier de l'application : deplacer ou
+supprimer le dossier decompresse ne l'efface pas. Pour sauvegarder
+votre travail, copiez ce seul fichier.
+
+Pour repartir de zero : Parametres > Donnees > Reinitialiser les
+donnees.
+
+--------------------------------------------------------------------
+NOTES
+--------------------------------------------------------------------
+
+- Aucune connexion internet n'est necessaire.
+- Ceci est une version de TEST, a lancer depuis son dossier. La
+  version installable definitive (raccourci menu Demarrer, Bureau,
+  desinstallation) viendra apres validation.
+- L'application affiche sa version en bas de l'ecran Parametres.
+
+Powered by Kapeu

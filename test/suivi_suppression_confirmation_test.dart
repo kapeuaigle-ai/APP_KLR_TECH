@@ -166,13 +166,19 @@ void main() {
     });
   });
 
-  // ── 3 & 4. Section « Dettes & créances réglées » de Comptabilité ──
-  // Un engagement réglé CE MOIS-CI (mois en cours) : les contrôles sont
-  // actifs (le verrouillage du mois clôturé est couvert par un autre test,
-  // voir suivi_compta_mois_cloture_test.dart) mais doivent tout de même
-  // confirmer avant de supprimer.
-  group('suppression depuis « Dettes & créances réglées » (mois en cours)', () {
-    testWidgets('tableau bureau : demande confirmation, rien à l\'annulation, supprime à la confirmation',
+  // ── 3 & 4. Section « Règlements du mois » de Comptabilité ──
+  // Un règlement porté au mois EN COURS : les contrôles sont actifs (le
+  // verrouillage du mois clôturé est couvert par un autre test, voir
+  // suivi_compta_mois_cloture_test.dart) mais doivent tout de même confirmer.
+  //
+  // Ce que cette icône supprime a changé : LE RÈGLEMENT de la ligne, et non
+  // plus l'engagement entier. Depuis une liste titrée par un mois, effacer
+  // l'engagement emportait aussi ses règlements des autres mois — donc du
+  // revenu déjà clôturé. L'engagement, lui, survit et repasse simplement en
+  // « reste dû » ; le supprimer entièrement reste possible depuis l'onglet
+  // Engagements, où le menu le propose explicitement.
+  group('suppression depuis « Règlements du mois » (mois en cours)', () {
+    testWidgets('tableau bureau : confirme, ne retire rien à l\'annulation, retire le règlement à la confirmation',
         (tester) async {
       desktop(tester);
       addTearDown(tester.view.reset);
@@ -193,12 +199,12 @@ void main() {
       await tester.tap(find.byIcon(Icons.delete_outline).first);
       await tester.pumpAndSettle();
 
-      expect(find.text('Supprimer cet engagement ?'), findsOneWidget);
-      expect(state.engagements, hasLength(1));
+      expect(find.text('Supprimer ce règlement ?'), findsOneWidget);
+      expect(state.engagements.first.reglements, hasLength(1));
 
       await tester.tap(find.text('Annuler'));
       await tester.pumpAndSettle();
-      expect(state.engagements, hasLength(1));
+      expect(state.engagements.first.reglements, hasLength(1));
       expect(find.text('Dépense Courante'), findsOneWidget);
 
       await tester.tap(find.byIcon(Icons.delete_outline).first);
@@ -206,11 +212,15 @@ void main() {
       await tester.tap(find.text('Supprimer'));
       await tester.pumpAndSettle();
 
-      expect(state.engagements, isEmpty);
-      expect(find.text('Dépense Courante'), findsNothing);
+      expect(state.engagements.first.reglements, isEmpty,
+          reason: 'le règlement est retiré de la comptabilité');
+      expect(state.engagements, hasLength(1),
+          reason: 'l\'engagement lui-même survit et redevient « reste dû »');
+      expect(find.text('Dépense Courante'), findsNothing,
+          reason: 'plus aucun mouvement de cet engagement sur le mois');
     });
 
-    testWidgets('carte téléphone : demande confirmation, rien à l\'annulation, supprime à la confirmation',
+    testWidgets('carte téléphone : confirme, ne retire rien à l\'annulation, retire le règlement à la confirmation',
         (tester) async {
       phone(tester);
       addTearDown(tester.view.reset);
@@ -233,12 +243,12 @@ void main() {
       await tester.tap(find.byIcon(Icons.delete_outline).first);
       await tester.pumpAndSettle();
 
-      expect(find.text('Supprimer cet engagement ?'), findsOneWidget);
-      expect(state.engagements, hasLength(1));
+      expect(find.text('Supprimer ce règlement ?'), findsOneWidget);
+      expect(state.engagements.first.reglements, hasLength(1));
 
       await tester.tap(find.text('Annuler'));
       await tester.pumpAndSettle();
-      expect(state.engagements, hasLength(1));
+      expect(state.engagements.first.reglements, hasLength(1));
 
       await tester.ensureVisible(find.byIcon(Icons.delete_outline).first);
       await tester.pumpAndSettle();
@@ -247,7 +257,8 @@ void main() {
       await tester.tap(find.text('Supprimer'));
       await tester.pumpAndSettle();
 
-      expect(state.engagements, isEmpty);
+      expect(state.engagements.first.reglements, isEmpty);
+      expect(state.engagements, hasLength(1));
     });
   });
 }

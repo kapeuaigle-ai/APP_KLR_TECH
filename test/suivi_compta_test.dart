@@ -30,7 +30,12 @@ void main() {
     // La comptabilité est désormais cadrée sur un mois : elle annonce
     // lequel, et le bilan tous mois confondus a disparu.
     expect(find.text('EXERCICE AFFICHÉ'), findsOneWidget);
-    expect(find.text('Dettes & créances réglées'), findsOneWidget);
+    // La section liste les RÈGLEMENTS du mois, un par ligne, et non plus les
+    // engagements soldés dont le dernier règlement y tombait — voir
+    // `suivi_compta_reglements_mois_test.dart` pour ce que corrige ce
+    // changement.
+    expect(find.text('Règlements du mois'), findsOneWidget);
+    expect(find.text('Dettes & créances réglées'), findsNothing);
     expect(find.text('Bilan mensuel'), findsNothing);
   });
 

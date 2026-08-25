@@ -81,6 +81,32 @@ class Projet {
     List<Jalon>? jalons, this.avancementManuel = 0, this.annule = false,
   }) : jalons = jalons ?? [];
 
+  /// Les projets proposables dans un sélecteur, dans l'ordre d'affichage.
+  ///
+  /// Règle unique, partagée par l'écran de création de proforma et par les
+  /// boîtes créance / dette / dépense de Suivi — elles divergeaient :
+  ///
+  ///  * un projet ANNULÉ n'est plus proposé, sauf s'il est justement celui
+  ///    déjà rattaché ([selectionne]) — sinon le menu afficherait une valeur
+  ///    qui ne correspond à aucune de ses entrées ;
+  ///  * quand la contrepartie est connue ([clientId]), ses projets passent
+  ///    EN TÊTE — ils ne sont pas les seuls proposés. C'est la correction du
+  ///    défaut signalé : l'écran de création filtrait sur `p.clientId ==
+  ///    clientId`, si bien qu'un projet interne (sans client) ou un projet
+  ///    d'un autre client devenait invisible dès qu'un client était choisi
+  ///    dans l'autocomplete. Le manager voyait « Aucun projet » alors que
+  ///    ses projets existaient bel et bien.
+  static List<Projet> pourSelecteur(List<Projet> projets,
+      {int? clientId, int? selectionne}) {
+    final utilisables =
+        projets.where((p) => !p.annule || p.id == selectionne).toList();
+    if (clientId == null) return utilisables;
+    return [
+      ...utilisables.where((p) => p.clientId == clientId),
+      ...utilisables.where((p) => p.clientId != clientId),
+    ];
+  }
+
   /// Faux si `finPrevue` est antérieure à `debut` : une durée négative rend
   /// tout ce qui se construit sur la période (Gantt, retards) incohérent.
   /// Un projet d'un seul jour (`finPrevue == debut`) reste valide.

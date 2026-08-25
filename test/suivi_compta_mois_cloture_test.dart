@@ -11,9 +11,9 @@ import 'support/test_fonts.dart';
 // ── Défaut 1 (Lot C) ──────────────────────────────────────
 // Un mois passé affiche « Mois clôturé — consultation seule », mais ce
 // badge ne gelait que le bouton « Nouvelle Dépense » : l'interrupteur
-// Encaissée et le bouton Supprimer de « Dettes & créances réglées »
-// restaient actifs, et pouvaient rouvrir la comptabilité d'un mois que le
-// manager croit clos (dont la dîme est peut-être déjà versée).
+// Encaissée et le bouton Supprimer de « Règlements du mois » restaient
+// actifs, et pouvaient rouvrir la comptabilité d'un mois que le manager
+// croit clos (dont la dîme est peut-être déjà versée).
 //
 // Vérifié par ailleurs (voir suivi_suppression_confirmation_test.dart et
 // l'onglet Engagements) : un engagement réglé un mois passé reste
@@ -61,7 +61,7 @@ void main() {
   }
 
   /// Construit un état avec une dette payée (sans facture) sur le même mois
-  /// ancien : elle apparaît dans « Dettes & créances réglées ».
+  /// ancien : son règlement apparaît dans « Règlements du mois ».
   AppState etatDettePasseeReglee() {
     final state = AppState()..viderDonnees();
     state.addEngagement(Engagement(
@@ -88,7 +88,11 @@ void main() {
       await selectionnerMois(tester, '2020-03');
 
       expect(find.text('Mois clôturé — consultation seule'), findsOneWidget);
-      expect(find.text('F-2020-01'), findsOneWidget);
+      // Deux fois : la ligne de « Bénéfice par facture », et celle du
+      // règlement qui l'a encaissée dans « Règlements du mois ». Les deux
+      // sections répondent à des questions différentes — écarter la seconde
+      // laissait un revenu du mois sans contrepartie visible.
+      expect(find.text('F-2020-01'), findsNWidgets(2));
 
       final sw = tester.widget<Switch>(find.byType(Switch).first);
       expect(sw.onChanged, isNull, reason: 'désactivé, pas seulement inerte');
@@ -127,7 +131,7 @@ void main() {
       expect(state.engagements.first.reglements.length, 1);
     });
 
-    testWidgets('le bouton Supprimer de « Dettes & créances réglées » est désactivé (tableau bureau)',
+    testWidgets('le bouton Supprimer de « Règlements du mois » est désactivé (tableau bureau)',
         (tester) async {
       desktop(tester);
       addTearDown(tester.view.reset);
@@ -152,12 +156,12 @@ void main() {
       await tester.tap(find.byIcon(Icons.delete_outline).first, warnIfMissed: false);
       await tester.pumpAndSettle();
 
-      expect(find.text('Supprimer cet engagement ?'), findsNothing,
+      expect(find.text('Supprimer ce règlement ?'), findsNothing,
           reason: 'un contrôle désactivé ne doit même pas ouvrir la confirmation');
       expect(state.engagements, hasLength(1));
     });
 
-    testWidgets('le bouton Supprimer de « Dettes & créances réglées » est désactivé (carte téléphone)',
+    testWidgets('le bouton Supprimer de « Règlements du mois » est désactivé (carte téléphone)',
         (tester) async {
       phone(tester);
       addTearDown(tester.view.reset);
