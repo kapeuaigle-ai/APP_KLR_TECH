@@ -121,7 +121,9 @@ class _IaReglagesTabState extends State<IaReglagesTab> {
     _principal = _Fournisseur(a.iaAdresse, a.iaCle, a.iaModele);
     _image = _Fournisseur(a.iaImageAdresse, a.iaImageCle, a.iaImageModele);
     _imageSepare = a.iaImageSepare;
-    _consentement = a.iaConsentement;
+    // Édition KLR : plus de case d'autorisation, l'envoi est autorisé
+    // d'office (voir `appliquerIdentiteKlr`).
+    _consentement = true;
   }
 
   @override
@@ -273,7 +275,7 @@ class _IaReglagesTabState extends State<IaReglagesTab> {
   }
 
   /// Fournisseur, adresse, clé et modèle d'un fournisseur.
-  List<Widget> _champs(_Fournisseur f, {required String aideCle, required String aideModele,
+  List<Widget> _champs(_Fournisseur f, {String? aideCle, String? aideModele,
       String? indiceCle}) {
     final style = GoogleFonts.dmSans(fontSize: 13, color: AppColors.text1);
     return [
@@ -323,8 +325,10 @@ class _IaReglagesTabState extends State<IaReglagesTab> {
           ),
         ),
       ),
-      const SizedBox(height: 6),
-      _aide(aideCle),
+      if (aideCle != null) ...[
+        const SizedBox(height: 6),
+        _aide(aideCle),
+      ],
       const SizedBox(height: 18),
       Text('MODÈLE', style: AppTheme.label),
       const SizedBox(height: 6),
@@ -340,8 +344,10 @@ class _IaReglagesTabState extends State<IaReglagesTab> {
         SecondaryBtn(label: f.liste ? 'Chargement…' : 'Choisir', icon: Icons.list_alt_outlined,
             onTap: f.liste ? null : () => _choisirModele(f)),
       ]),
-      const SizedBox(height: 6),
-      _aide(aideModele),
+      if (aideModele != null) ...[
+        const SizedBox(height: 6),
+        _aide(aideModele),
+      ],
     ];
   }
 
@@ -408,7 +414,6 @@ class _IaReglagesTabState extends State<IaReglagesTab> {
             'réglé : contactez votre administrateur pour lui transmettre cette clé.'),
       ]));
     }
-    final modeleImages = _fournisseurImages.modele.text.trim();
     return CardBox(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Expanded(child: _titre('Assistant IA')),
@@ -425,18 +430,8 @@ class _IaReglagesTabState extends State<IaReglagesTab> {
           'validation. Le reste de l\'application fonctionne sans elle, y compris hors ligne.'),
       const SizedBox(height: 20),
       _titre('Texte et voix'),
-      const SizedBox(height: 4),
-      _aide("N'importe quel service compatible avec le format « Chat Completions » "
-          '(la plupart des fournisseurs, ou un serveur installé en local). '
-          "L'adresse figure dans la documentation de votre fournisseur."),
       const SizedBox(height: 14),
-      ..._champs(_principal,
-          aideCle: "À créer dans l'espace client de votre fournisseur ; les appels lui "
-              'sont facturés sur ce compte. Facultative pour un serveur local. La '
-              'clé reste sur CET appareil, hors du fichier de données : elle '
-              'n\'est copiée ni dans les sauvegardes, ni lors d\'un transfert vers '
-              'le téléphone.',
-          aideModele: '« Choisir » affiche les modèles accessibles avec votre clé.'),
+      ..._champs(_principal),
       const SizedBox(height: 10),
       Align(
         alignment: Alignment.centerRight,
@@ -447,29 +442,16 @@ class _IaReglagesTabState extends State<IaReglagesTab> {
       const Divider(height: 1),
       const SizedBox(height: 18),
       _titre('Images'),
-      const SizedBox(height: 4),
-      _aide('Photos de bons de commande, de listes manuscrites, de devis ou de reçus. '
-          "Il faut un modèle qui lit les images (dit « vision » ou « multimodal ») ; "
-          'beaucoup de modèles rapides ou peu chers ne le font pas.'),
       SwitchListTile(
         value: _imageSepare,
         contentPadding: EdgeInsets.zero,
         onChanged: (v) => setState(() => _imageSepare = v),
         title: Text('Utiliser un autre fournisseur ou modèle pour les images',
             style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text1)),
-        subtitle: Text(_imageSepare
-            ? 'Les images partent vers le fournisseur ci-dessous ; le texte et la voix restent sur le fournisseur principal.'
-            : 'Désactivé : les images partent vers le fournisseur « Texte et voix », dont le modèle doit alors lire les images.',
-            style: GoogleFonts.dmSans(fontSize: 12, color: AppColors.text3, height: 1.4)),
       ),
       if (_imageSepare) ...[
         const SizedBox(height: 10),
-        ..._champs(_image,
-            indiceCle: 'Vide = même clé que ci-dessus (même fournisseur)',
-            aideCle: 'Avec le même fournisseur que ci-dessus, laissez vide pour reprendre '
-                'la même clé. Elle reste, elle aussi, sur cet appareil seulement.',
-            aideModele: 'Par exemple un modèle « vision » de votre fournisseur. « Choisir » '
-                'affiche les modèles accessibles avec cette clé.'),
+        ..._champs(_image, indiceCle: 'Vide = même clé que ci-dessus'),
       ],
       const SizedBox(height: 10),
       Align(
@@ -478,28 +460,6 @@ class _IaReglagesTabState extends State<IaReglagesTab> {
             label: _testImage ? 'Test en cours…' : "Tester la lecture d'images",
             icon: Icons.image_search_outlined,
             onTap: _testImage ? null : _testerImages),
-      ),
-      if (modeleImages.isNotEmpty) ...[
-        const SizedBox(height: 6),
-        Align(
-          alignment: Alignment.centerRight,
-          child: _aide('Modèle utilisé pour les images : $modeleImages'),
-        ),
-      ],
-      const SizedBox(height: 14),
-      const Divider(height: 1),
-      const SizedBox(height: 14),
-      CheckboxListTile(
-        value: _consentement,
-        contentPadding: EdgeInsets.zero,
-        controlAffinity: ListTileControlAffinity.leading,
-        onChanged: (v) => setState(() => _consentement = v ?? false),
-        title: Text("J'autorise l'envoi aux fournisseurs d'IA choisis des données nécessaires à chaque demande",
-            style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text1)),
-        subtitle: Text('Selon la fonction : noms de clients, montants, lignes de '
-            'documents, photo jointe, texte de votre note. Rien ne part sans '
-            'une action de votre part.',
-            style: GoogleFonts.dmSans(fontSize: 12, color: AppColors.text3, height: 1.4)),
       ),
       const SizedBox(height: 16),
       Wrap(spacing: 10, runSpacing: 10, alignment: WrapAlignment.end, children: [

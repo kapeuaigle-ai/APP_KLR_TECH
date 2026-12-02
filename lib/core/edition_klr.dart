@@ -26,6 +26,10 @@ const kLogoKlr = 'assets/logo/klr_mark.png';
 /// d'écriture ici : la valeur partira avec la prochaine sauvegarde, et
 /// d'ici là elle est réappliquée à chaque démarrage.
 Future<void> appliquerIdentiteKlr(AppState state) async {
+  // L'onglet IA de cette édition n'a plus de case « J'autorise l'envoi… » :
+  // l'autorisation est implicite. Appliquée en mémoire à chaque démarrage,
+  // pour qu'une clé enregistrée sans la case cochée serve quand même.
+  state.appareil.iaConsentement = true;
   final s = state.settings;
   if (s.marque.trim().isEmpty) s.marque = 'KLR TECH';
   if (s.logo.isEmpty) {

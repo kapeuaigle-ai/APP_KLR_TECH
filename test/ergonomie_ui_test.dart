@@ -108,11 +108,15 @@ void main() {
     final adresses = find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'https://…/v1');
     await tester.enterText(adresses.last, 'https://vision.exemple.test/v1/');
     await tester.pumpAndSettle();
-    expect(find.text('Modèle utilisé pour les images : modele-vision'), findsOneWidget);
+    // Édition KLR : onglet épuré, sans textes d'aide ni case d'autorisation.
+    expect(find.textContaining("J'autorise"), findsNothing);
+    expect(find.textContaining('Chat Completions'), findsNothing);
     await tester.ensureVisible(find.text('Enregistrer'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Enregistrer'));
     await tester.pumpAndSettle();
+    expect(state.appareil.iaConsentement, isTrue,
+        reason: "l'autorisation est implicite, sans case à cocher");
     expect(state.appareil.iaImageSepare, isTrue);
     expect(state.appareil.iaImageModele, 'modele-vision');
     expect(state.appareil.iaImageAdresse, 'https://vision.exemple.test/v1');
