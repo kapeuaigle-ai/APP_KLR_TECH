@@ -20,13 +20,10 @@ android {
     }
 
     defaultConfig {
-        // Identifiant d'iGesPro sur Android — NE PLUS LE CHANGER une fois l'app
-        // livrée (un autre identifiant = une autre app, sans ses données).
-        // Distinct de celui de « KLR TECH - Gestion » (com.klrtech.klr_tech_app,
-        // branche `klr-tech`) : sinon l'une remplacerait l'autre sur un
-        // téléphone et lirait ses données. Le `namespace` ci-dessus (package
-        // du code Kotlin) peut, lui, rester tel quel.
-        applicationId = "com.kapeu.igespro"
+        // Identifiant de « KLR TECH - Gestion » — NE JAMAIS LE CHANGER : c'est
+        // celui de l'app déjà installée chez KLR TECH (un autre identifiant =
+        // une autre app, sans ses données). iGesPro a le sien (com.kapeu.igespro).
+        applicationId = "com.klrtech.klr_tech_app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

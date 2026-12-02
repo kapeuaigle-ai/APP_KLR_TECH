@@ -1,5 +1,5 @@
-iGesPro
-Version portable, sans installation
+KLR TECH - Gestion
+Version 1.0.0 - version de test, sans installation
 
 --------------------------------------------------------------------
 LANCER L'APPLICATION
@@ -14,21 +14,12 @@ LANCER L'APPLICATION
 
 2. Ouvrez le dossier decompresse et double-cliquez sur :
 
-       iGesPro.exe
+       klr_tech_app.exe
 
 3. Windows peut afficher un ecran bleu "Windows a protege votre
    ordinateur". C'est normal : le programme n'est pas signe
    numeriquement. Cliquez sur "Informations complementaires", puis sur
    "Executer quand meme".
-
---------------------------------------------------------------------
-ACTIVER LE LOGICIEL (premier lancement)
---------------------------------------------------------------------
-
-Au premier lancement, iGesPro demande le fichier de profil de votre
-entreprise (extension .klrprofil), remis par votre administrateur.
-Cliquez sur "Importer le fichier de profil" et choisissez ce fichier.
-Il porte votre licence et les modules de votre abonnement.
 
 --------------------------------------------------------------------
 SE CONNECTER
@@ -45,21 +36,26 @@ VOS DONNEES
 --------------------------------------------------------------------
 
 Tout ce que vous saisissez (clients, documents, projets, comptabilite)
-est enregistre automatiquement dans le dossier :
+est enregistre automatiquement dans :
 
-   %APPDATA%\iGesPro
+   %APPDATA%\ci.klrtech\KLR TECH - Gestion\klr_data.json
 
-Ce dossier est HORS du dossier de l'application : deplacer ou
-supprimer le dossier decompresse ne l'efface pas. Une sauvegarde est
-faite chaque jour dans %APPDATA%\iGesPro\sauvegardes ; vous pouvez en
-ajouter une seconde copie (cle USB, OneDrive) depuis les Parametres.
+Ce fichier est HORS du dossier de l'application : deplacer ou
+supprimer le dossier decompresse ne l'efface pas. Pour sauvegarder
+votre travail, copiez ce seul fichier.
+
+Pour repartir de zero : Parametres > Donnees > Reinitialiser les
+donnees.
 
 --------------------------------------------------------------------
 NOTES
 --------------------------------------------------------------------
 
-- Internet n'est necessaire que pour l'assistant IA, s'il fait partie
-  de votre abonnement.
+- Internet n'est necessaire que pour l'assistant IA (cle API a saisir
+  dans Parametres > IA).
+- Ceci est une version de TEST, a lancer depuis son dossier. La
+  version installable definitive (raccourci menu Demarrer, Bureau,
+  desinstallation) viendra apres validation.
 - L'application affiche sa version en bas de l'ecran Parametres.
 
 Powered by Kapeu

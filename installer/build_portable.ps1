@@ -1,4 +1,4 @@
-# Fabrique l'archive PORTABLE d'iGesPro.
+# Fabrique l'archive PORTABLE de KLR TECH — Gestion.
 #
 #   powershell -ExecutionPolicy Bypass -File installer\build_portable.ps1
 #
@@ -49,7 +49,7 @@ if (-not $SkipBuild) {
 }
 
 $release = Join-Path $racine 'build\windows\x64\runner\Release'
-if (-not (Test-Path (Join-Path $release 'iGesPro.exe'))) {
+if (-not (Test-Path (Join-Path $release 'klr_tech_app.exe'))) {
     throw "Build release introuvable dans $release"
 }
 
@@ -58,16 +58,13 @@ New-Item -ItemType Directory -Force $sortie | Out-Null
 
 # Dossier intermédiaire portant le nom que verra le manager une fois l'archive
 # décompressée — et non « Release », qui ne lui dirait rien.
-$nom = "iGesPro-$version-portable"
+$nom = "KLR-TECH-Gestion-$version-portable"
 $staging = Join-Path $sortie $nom
 if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
 New-Item -ItemType Directory -Force $staging | Out-Null
 
 Write-Host '==> Copie des fichiers' -ForegroundColor Cyan
 Copy-Item (Join-Path $release '*') $staging -Recurse -Force
-# Exe d'avant le renommage, que `flutter build` laisse dans Release : il
-# lancerait l'ancienne version, sur l'ancien dossier de données.
-Remove-Item (Join-Path $staging 'klr_tech_app.exe') -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $PSScriptRoot 'LISEZ-MOI.txt') $staging -Force
 
 $zip = Join-Path $sortie "$nom.zip"

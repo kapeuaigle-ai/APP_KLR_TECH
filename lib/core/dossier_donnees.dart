@@ -2,29 +2,27 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
-/// Nom du dossier de données sous Windows (`%APPDATA%\iGesPro`).
+/// Dossier de données sous Windows, relatif à `%APPDATA%`.
 ///
-/// NE JAMAIS LE CHANGER, même si le logiciel est renommé : c'est lui, et lui
-/// seul, qui fait retrouver ses données à une nouvelle version.
+/// ÉDITION KLR TECH : c'est le dossier où la version 1.0.0 installée chez
+/// KLR TECH range déjà ses données (`path_provider` le déduisait alors de
+/// `CompanyName\ProductName` de l'exe : « ci.klrtech », « KLR TECH -
+/// Gestion »). NE JAMAIS LE CHANGER, sous peine de faire repartir le manager
+/// d'une base vide.
 ///
-/// Il est fixé ici plutôt que laissé à `path_provider`, qui le déduit de
-/// `CompanyName\ProductName` lus dans les ressources de l'exe : avec lui,
-/// chaque renommage du produit déplaçait les données et faisait repartir le
-/// manager d'une base vide.
-///
-/// Aucune reprise d'un autre dossier : celui de « KLR TECH - Gestion »
-/// (`%APPDATA%\ci.klrtech\KLR TECH - Gestion`, branche `klr-tech`) appartient
-/// à un AUTRE logiciel, qui peut être installé sur le même poste. iGesPro ne
-/// doit ni le lire ni le recopier.
-const kDossierDonneesWindows = 'iGesPro';
+/// Il est fixé ici plutôt que laissé à `path_provider` : renommer le
+/// produit dans l'exe ne déplace donc plus les données. iGesPro (branche
+/// `igespro`) a son propre dossier, `%APPDATA%\iGesPro`.
+const kDossierDonneesWindows = r'ci.klrtech\KLR TECH - Gestion';
 
 Future<Directory>? _dossier;
 
 /// Dossier où vivent les données, les réglages de l'appareil et les
 /// sauvegardes. Résolu une fois par lancement.
 ///
-/// Sous Windows : `%APPDATA%\iGesPro`. Ailleurs (Android) : le dossier
-/// privé de l'application, propre à son `applicationId`.
+/// Sous Windows : `%APPDATA%\ci.klrtech\KLR TECH - Gestion`. Ailleurs
+/// (Android) : le dossier privé de l'application, propre à son
+/// `applicationId`.
 Future<Directory> dossierDonnees() => _dossier ??= _resoudre();
 
 Future<Directory> _resoudre() async {

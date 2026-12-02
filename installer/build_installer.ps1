@@ -1,4 +1,4 @@
-# Fabrique l'installateur Windows d'iGesPro.
+# Fabrique l'installateur Windows de KLR TECH — Gestion.
 #
 #   powershell -ExecutionPolicy Bypass -File installer\build_installer.ps1
 #
@@ -51,7 +51,7 @@ if (-not $SkipBuild) {
 }
 
 $release = Join-Path $racine 'build\windows\x64\runner\Release'
-if (-not (Test-Path (Join-Path $release 'iGesPro.exe'))) {
+if (-not (Test-Path (Join-Path $release 'klr_tech_app.exe'))) {
     throw "Build release introuvable dans $release"
 }
 
@@ -68,7 +68,7 @@ if (-not $iscc) {
 }
 
 Write-Host "==> Compilation de l'installateur ($iscc)" -ForegroundColor Cyan
-& $iscc "/DAppVersion=$version" (Join-Path $PSScriptRoot 'iGesPro.iss')
+& $iscc "/DAppVersion=$version" (Join-Path $PSScriptRoot 'klr_tech_app.iss')
 if ($LASTEXITCODE -ne 0) { throw "ISCC a échoué (code $LASTEXITCODE)" }
 
 $sortie = Get-ChildItem (Join-Path $PSScriptRoot 'output') -Filter '*.exe' |

@@ -10,6 +10,7 @@ import 'core/app_state.dart';
 import 'core/persistence.dart';
 import 'core/appareil.dart';
 import 'core/sauvegarde_auto.dart';
+import 'core/edition_klr.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'widgets/sidebar.dart';
 import 'widgets/app_header.dart';
@@ -53,12 +54,13 @@ void main() async {
     store: defaultStore(),
     appareilStore: defaultAppareilStore(),
     sauvegardes: sauvegardes,
-    // Application installée : profil d'entreprise obligatoire, et départ à
-    // vide. La version web reste une démonstration, avec ses exemples.
-    activationRequise: !kIsWeb,
-    donneesDemo: kIsWeb,
+    // Édition KLR TECH (voir `core/edition_klr.dart`) : ni activation ni
+    // profil, et un premier lancement part de l'identité KLR, comme la 1.0.0.
+    activationRequise: false,
+    donneesDemo: true,
   );
   await state.init();
+  await appliquerIdentiteKlr(state);
   // Passage au mois suivant pendant que l'application reste ouverte (poste
   // allumé la nuit du 30 au 1er, téléphone repris après une mise en veille) :
   // la clôture n'était vérifiée qu'au démarrage et à la navigation, donc la

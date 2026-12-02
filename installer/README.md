@@ -1,4 +1,4 @@
-# Installateur Windows — iGesPro
+# Installateur Windows — KLR TECH · Gestion
 
 ## Fabriquer l'installateur
 
@@ -7,7 +7,7 @@ powershell -ExecutionPolicy Bypass -File installer\build_installer.ps1
 ```
 
 Le script recompile l'application en release, puis produit
-`installer/output/iGesPro-Setup-<version>.exe` (~13 Mo).
+`installer/output/KLR-TECH-Gestion-Setup-<version>.exe` (~13 Mo).
 
 Prérequis, une fois par machine de build :
 
@@ -18,23 +18,14 @@ winget install JRSoftware.InnoSetup
 `-SkipBuild` saute la recompilation Flutter — à réserver au cas où le build
 release vient d'être fait à la main dans la même session.
 
-`build_portable.ps1` produit à la place une archive ZIP à décompresser, sans
-installation (`iGesPro-<version>-portable.zip`).
+## Installer chez le manager
 
-## Installer chez un client
-
-1. Double-cliquer sur `iGesPro-Setup-<version>.exe`, puis suivre l'assistant
-   (en français).
-2. Au premier lancement, importer le fichier de profil de l'entreprise
-   (`.klrprofil`, signé avec `tool/klr_admin.dart`). Sans lui, seul l'écran
-   d'activation s'affiche.
-3. Se connecter avec `admin` / `admin`, puis changer le mot de passe dans
-   **Paramètres → Sécurité** (une alerte reste affichée tant que l'accès
-   d'usine est en place).
+Double-cliquer sur `KLR-TECH-Gestion-Setup-1.0.0.exe`, puis suivre
+l'assistant (en français).
 
 - **Aucun droit administrateur requis** : l'installation se fait dans le
-  profil de l'utilisateur (`%LOCALAPPDATA%\Programs\iGesPro`), donc pas
-  d'invite UAC.
+  profil de l'utilisateur (`%LOCALAPPDATA%\Programs\KLR TECH Gestion`), donc
+  pas d'invite UAC.
 - Raccourci menu Démarrer créé ; raccourci Bureau proposé en option.
 - Désinstallation depuis *Paramètres → Applications*, comme n'importe quel
   logiciel.
@@ -44,44 +35,30 @@ lancement (l'exécutable n'est pas signé) : *Informations complémentaires →
 Exécuter quand même*. Signer l'installateur demanderait un certificat de
 signature de code payant.
 
+### Accès par défaut
+
+Identifiant `admin`, mot de passe `admin`. À changer immédiatement depuis
+**Paramètres → Sécurité** : l'écran affiche une alerte tant que l'accès
+d'usine est en place.
+
 ## Où vivent les données
 
-`%APPDATA%\iGesPro\` :
+`%APPDATA%\ci.klrtech\KLR TECH - Gestion\klr_data.json`
 
-- `klr_data.json` — clients, documents, projets, comptabilité, réglages ;
-- `klr_appareil.json` — profil de licence et réglages propres au poste ;
-- `sauvegardes\` — une sauvegarde par jour, 30 jours conservés.
+Ce fichier porte tout : clients, documents, projets, comptabilité, réglages.
+**La désinstallation ne le touche pas** — désinstaller l'application ne doit
+pas effacer la comptabilité de l'entreprise. Une sauvegarde de l'entreprise
+se fait donc en copiant ce seul fichier.
 
-**La désinstallation ne touche pas ce dossier** — désinstaller l'application
-ne doit pas effacer la comptabilité de l'entreprise.
-
-Ce dossier est fixé dans le code (`lib/core/dossier_donnees.dart`), et non
-déduit du nom du produit inscrit dans l'exe comme le fait `path_provider` :
-renommer le logiciel ne déplace donc plus les données.
-
-## iGesPro et « KLR TECH - Gestion » : deux logiciels séparés
-
-La version propre à KLR TECH vit à part, dans
-`C:\Users\HP\Documents\KLR_TECH\KLR_TECH_Gestion` (branche `klr-tech`). Les
-deux ne partagent rien, et peuvent être installés sur le même poste :
-
-|                         | iGesPro (ce dossier)            | KLR TECH - Gestion                           |
-|-------------------------|---------------------------------|----------------------------------------------|
-| Branche                 | `igespro`                       | `klr-tech`                                   |
-| Exe                     | `iGesPro.exe`                   | `klr_tech_app.exe`                           |
-| `AppId` de l'installateur | `ED04051C-…`                  | `7B3C1E42-…`                                 |
-| Données Windows         | `%APPDATA%\iGesPro`             | `%APPDATA%\ci.klrtech\KLR TECH - Gestion`    |
-| Android                 | `com.kapeu.igespro`             | `com.klrtech.klr_tech_app`                   |
-| Activation              | profil `.klrprofil` signé       | aucune                                       |
-
-iGesPro ne lit ni ne recopie jamais les données de KLR TECH.
+Réinstaller par-dessus une version existante conserve les données : l'`AppId`
+du script Inno est fixe, la nouvelle version remplace l'ancienne au lieu de
+s'installer à côté.
 
 ## Publier une nouvelle version
 
-1. Monter `version:` dans `pubspec.yaml` et `kAppVersion` dans
-   `lib/core/version.dart` (le script refuse de construire s'ils divergent).
-2. Relancer `build_installer.ps1`.
+1. Monter `version:` dans `pubspec.yaml`.
+2. Monter `AppVersion` dans `installer/klr_tech_app.iss` (même numéro).
+3. Relancer `build_installer.ps1`.
 
 Ne **jamais** changer l'`AppId` (le GUID en tête du `.iss`) : c'est lui qui
-identifie l'application d'une version à l'autre. Ne jamais changer non plus
-`kDossierDonneesWindows`.
+identifie l'application d'une version à l'autre.
