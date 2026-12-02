@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../core/theme.dart';
+import '../core/version.dart';
 import '../core/models.dart';
 import '../core/app_state.dart';
 import '../core/avancement.dart';
 import 'responsive.dart';
+import 'recherche_globale.dart';
+import 'logo_entreprise.dart';
 
 class AppHeader extends StatelessWidget {
   const AppHeader({super.key});
@@ -39,31 +42,36 @@ class _SearchBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 340),
-      height: 34,
-      decoration: BoxDecoration(
-        color: AppColors.bg,
+    // Recherche globale : un clic (ou Ctrl+K) ouvre la recherche dans toutes
+    // les données — clients, documents, projets, engagements.
+    return Material(
+      color: AppColors.bg,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
         borderRadius: BorderRadius.circular(8),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Row(
-        children: [
-          const Icon(Icons.search, size: 14, color: AppColors.text3),
-          const SizedBox(width: 8),
-          Expanded(
-            child: TextField(
-              style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text1),
-              decoration: InputDecoration(
-                hintText: 'Rechercher...',
-                hintStyle: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text3),
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: EdgeInsets.zero,
+        onTap: () => ouvrirRechercheGlobale(context),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 340),
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              const Icon(Icons.search, size: 14, color: AppColors.text3),
+              const SizedBox(width: 8),
+              Expanded(child: Text('Rechercher...', overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text3))),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Text('Ctrl K', style: GoogleFonts.dmSans(fontSize: 10.5, color: AppColors.text3)),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -164,11 +172,11 @@ class _HelpBtn extends StatelessWidget {
         builder: (ctx) => AlertDialog(
           backgroundColor: Colors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          title: Text('KLR TECH – Gestion', style: GoogleFonts.dmSans(fontSize: 17, fontWeight: FontWeight.w800, color: AppColors.text1)),
+          title: Text(kNomLogiciel, style: GoogleFonts.dmSans(fontSize: 17, fontWeight: FontWeight.w800, color: AppColors.text1)),
           content: SizedBox(
             width: dialogWidth(ctx, 380),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Application de gestion d\'entreprise — version 1.0.0',
+              Text('Application de gestion d\'entreprise — version $kAppVersion',
                   style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2)),
               const SizedBox(height: 14),
               for (final item in const [
@@ -177,12 +185,14 @@ class _HelpBtn extends StatelessWidget {
                 ('Clients', 'Portefeuille clients et historique'),
                 ('Projets / Gantt', 'Suivi Kanban et chronologique des projets'),
                 ('Suivi', 'Factures, dîme, tâches et notes'),
+                ('Assistant', 'Questions, synthèse du lundi, notes dictées (IA)'),
+                ('Ctrl+K', 'Recherche dans toutes les données'),
                 ('Rapports', 'Analyses et export PDF'),
               ])
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
                   child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Icon(Icons.check_circle_outline, size: 14, color: AppColors.primary),
+                    Icon(Icons.check_circle_outline, size: 14, color: AppColors.primary),
                     const SizedBox(width: 8),
                     Expanded(child: RichText(text: TextSpan(children: [
                       TextSpan(text: '${item.$1} — ', style: GoogleFonts.dmSans(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.text1)),
@@ -215,14 +225,11 @@ class _UserChip extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(
-            width: 26, height: 26,
-            decoration: const BoxDecoration(color: AppColors.primary, shape: BoxShape.circle),
-            alignment: Alignment.center,
-            child: Text('KL', style: GoogleFonts.dmSans(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
-          ),
+          LogoEntreprise(logo: context.watch<AppState>().settings.logo,
+              nom: context.watch<AppState>().settings.nomAffiche, height: 26),
           const SizedBox(width: 8),
-          Text('KLR TECH', style: GoogleFonts.dmSans(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.text1)),
+          Text(context.watch<AppState>().settings.nomAffiche,
+              style: GoogleFonts.dmSans(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.text1)),
         ],
       ),
     );

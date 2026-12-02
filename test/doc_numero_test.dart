@@ -80,9 +80,9 @@ void main() {
     });
 
     test('numéro absent ou inattendu -> nom daté du jour, avec libellé', () {
-      expect(DocNumero.fileName('proforma', '', jour),
+      expect(DocNumero.fileName('proforma', '', jour, prefixe: 'KLR'),
           'KLR-Proforma-24072026.pdf');
-      expect(DocNumero.fileName('proforma', 'brouillon', jour),
+      expect(DocNumero.fileName('proforma', 'brouillon', jour, prefixe: 'KLR'),
           'KLR-Proforma-24072026.pdf');
     });
   });

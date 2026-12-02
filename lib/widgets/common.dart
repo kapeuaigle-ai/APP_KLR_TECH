@@ -346,7 +346,10 @@ class SearchField extends StatelessWidget {
   final String placeholder;
   final ValueChanged<String> onChanged;
   final double maxWidth;
-  const SearchField({super.key, required this.placeholder, required this.onChanged, this.maxWidth = 340});
+  /// Texte déjà saisi à l'ouverture (recherche globale qui mène ici).
+  final String? initialValue;
+  const SearchField({super.key, required this.placeholder, required this.onChanged,
+      this.maxWidth = 340, this.initialValue});
 
   @override
   Widget build(BuildContext context) {
@@ -364,7 +367,8 @@ class SearchField extends StatelessWidget {
           const Icon(Icons.search, size: 14, color: AppColors.text3),
           const SizedBox(width: 8),
           Expanded(
-            child: TextField(
+            child: TextFormField(
+              initialValue: initialValue,
               onChanged: onChanged,
               style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text1),
               decoration: InputDecoration(

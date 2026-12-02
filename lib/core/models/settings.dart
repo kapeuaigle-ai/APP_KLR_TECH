@@ -11,6 +11,13 @@ const kDefaultWarranty =
     'condition qu\'il soit tenu en bon état et que les étiquettes de code '
     'ne soient pas retirées ou déchirées.';
 
+/// Palette et titres d'origine.
+const kCouleurParDefaut = 0xFFC62828;
+const kCouleurMenuParDefaut = 0xFF181D2C;
+const kTitreProforma = 'FACTURE PROFORMA';
+const kTitreFacture = 'FACTURE';
+const kTitreBl = 'BON DE LIVRAISON';
+
 // ── App Settings ─────────────────────────────────────────
 class AppSettings {
   String company;
@@ -30,6 +37,24 @@ class AppSettings {
   String signatureLabel;
   /// Clause de garantie affichée en bas de la dernière page. Personnalisable.
   String warranty;
+  /// Nom court affiché dans l'application et en tête des documents (fixé
+  /// par le profil d'entreprise). Vide = raison sociale.
+  String marque;
+  /// Logo de l'entreprise (PNG/JPG en base64, fixé par le profil). Vide =
+  /// initiales de la marque.
+  String logo;
+  /// Palette : couleur principale (boutons, accents, documents) et fond du
+  /// menu, en ARGB.
+  int couleur;
+  int couleurMenu;
+  /// Titres imprimés en tête des documents (« DEVIS » au lieu de « FACTURE
+  /// PROFORMA », par exemple).
+  String titreProforma;
+  String titreFacture;
+  String titreBl;
+  /// Pied de page des documents (coordonnées bancaires, NCC…). Vide = ligne
+  /// légale composée automatiquement (voir [footerLine]).
+  String piedDePage;
 
   // ── Accès à l'application ──────────────────────────────
   /// Identifiant de connexion du manager.
@@ -46,12 +71,25 @@ class AppSettings {
     required this.startNum, required this.conditions,
     this.signature = '', this.signatureLabel = '',
     this.warranty = kDefaultWarranty,
+    this.marque = '', this.logo = '',
+    this.couleur = kCouleurParDefaut, this.couleurMenu = kCouleurMenuParDefaut,
+    this.titreProforma = kTitreProforma, this.titreFacture = kTitreFacture,
+    this.titreBl = kTitreBl, this.piedDePage = '',
     this.username = kDefaultUsername,
     this.passwordSalt = '', this.passwordHash = '',
   });
 
   /// Vrai tant que le manager n'a pas défini son propre mot de passe : l'app
   /// accepte alors l'accès d'usine et affiche une alerte dans les Paramètres.
+  /// Réglages d'une entreprise qui démarre : tout à remplir.
+  factory AppSettings.vierge() => AppSettings(
+        company: '', address: '', bp: '', rccm: '', regime: '', tel: '', email: '',
+        prefix: 'DOC', startNum: '01', conditions: '',
+      );
+
+  /// Nom affiché : la marque, sinon la raison sociale.
+  String get nomAffiche => marque.trim().isNotEmpty ? marque.trim() : company.trim();
+
   bool get usesDefaultPassword => passwordHash.isEmpty;
 
   /// Vérifie un mot de passe saisi. Tant qu'aucun mot de passe n'a été défini,
@@ -67,9 +105,23 @@ class AppSettings {
   }
 
   /// Ligne légale affichée en pied de page des documents.
-  String get footerLine =>
+  String get footerLine => piedDePage.trim().isNotEmpty ? piedDePage.trim() : footerAuto;
+
+  /// Pied de page composé à partir des informations de l'entreprise.
+  String get footerAuto =>
       '$company $address - $bp - RCCM: $rccm '
       'Régime d\'imposition $regime - Tel: $tel - Email: $email';
+
+  /// Titre imprimé en tête d'un document de ce type.
+  String titreDocument(String type) {
+    final t = switch (type) {
+      'proforma' => titreProforma,
+      'facture' => titreFacture,
+      _ => titreBl,
+    };
+    if (t.trim().isNotEmpty) return t.trim();
+    return switch (type) { 'proforma' => kTitreProforma, 'facture' => kTitreFacture, _ => kTitreBl };
+  }
 
   Map<String, dynamic> toJson() => {
     'company': company, 'address': address, 'bp': bp, 'rccm': rccm,
@@ -77,6 +129,10 @@ class AppSettings {
     'startNum': startNum, 'conditions': conditions,
     'signature': signature, 'signatureLabel': signatureLabel,
     'warranty': warranty,
+    'marque': marque, 'logo': logo,
+    'couleur': couleur, 'couleurMenu': couleurMenu,
+    'titreProforma': titreProforma, 'titreFacture': titreFacture, 'titreBl': titreBl,
+    'piedDePage': piedDePage,
     'username': username,
     'passwordSalt': passwordSalt, 'passwordHash': passwordHash,
   };
@@ -88,6 +144,10 @@ class AppSettings {
     // Rétro-compatible : les sauvegardes antérieures n'ont pas ces clés.
     signature: j['signature'] ?? '', signatureLabel: j['signatureLabel'] ?? '',
     warranty: j['warranty'] ?? kDefaultWarranty,
+    marque: j['marque'] ?? '', logo: j['logo'] ?? '',
+    couleur: j['couleur'] ?? kCouleurParDefaut, couleurMenu: j['couleurMenu'] ?? kCouleurMenuParDefaut,
+    titreProforma: j['titreProforma'] ?? kTitreProforma, titreFacture: j['titreFacture'] ?? kTitreFacture,
+    titreBl: j['titreBl'] ?? kTitreBl, piedDePage: j['piedDePage'] ?? '',
     // Sauvegarde antérieure à la connexion : on repart de l'accès par défaut.
     username: j['username'] ?? kDefaultUsername,
     passwordSalt: j['passwordSalt'] ?? '', passwordHash: j['passwordHash'] ?? '',

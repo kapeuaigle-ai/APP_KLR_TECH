@@ -10,6 +10,7 @@ import '../core/utils.dart';
 import '../widgets/common.dart';
 import '../widgets/document_preview.dart';
 import '../widgets/responsive.dart';
+import '../widgets/ia_widgets.dart';
 
 class DocumentsListScreen extends StatefulWidget {
   const DocumentsListScreen({super.key});
@@ -21,11 +22,20 @@ class DocumentsListScreen extends StatefulWidget {
 class _DocumentsListScreenState extends State<DocumentsListScreen> {
   String _search = '';
   String _filter = 'tous';
+  /// Incrémenté quand la recherche globale impose un texte : recrée le champ
+  /// pour qu'il l'affiche.
+  int _generationRecherche = 0;
 
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final type = state.docType;
+    final imposee = state.prendreRechercheDocuments();
+    if (imposee != null) {
+      _search = imposee;
+      _filter = 'tous';
+      _generationRecherche++;
+    }
     // Seules les proformas portent un statut (en cours / validée / annulée).
     // Les factures et BL sont générés à la validation d'une proforma.
     final isProforma = type == 'proforma';
@@ -81,6 +91,8 @@ class _DocumentsListScreenState extends State<DocumentsListScreen> {
               title: 'Documents',
               subtitle: 'Gérez vos proformas, factures et bons de livraison.',
               actions: [
+                if (state.moduleActif('assistant'))
+                  SecondaryBtn(label: 'Proforma par l\'IA', icon: Icons.auto_awesome, onTap: () => ouvrirCreationIa(context, CibleIa.proforma)),
                 PrimaryBtn(label: 'Nouvelle Proforma', icon: Icons.add, onTap: () => state.setCreating(true)),
               ],
             ),
@@ -94,7 +106,11 @@ class _DocumentsListScreenState extends State<DocumentsListScreen> {
             // désormais porté par les filtres eux-mêmes, plus par des cartes.
             Align(
               alignment: Alignment.centerLeft,
-              child: SearchField(placeholder: 'Rechercher un document...', onChanged: (v) => setState(() => _search = v), maxWidth: 280),
+              // Clé par type : changer d'onglet remet `_search` à zéro, le
+              // champ doit se vider avec, sinon il affiche un filtre qui ne
+              // s'applique plus.
+              child: SearchField(key: ValueKey('$type-$_generationRecherche'), initialValue: _search,
+                  placeholder: 'Rechercher un document...', onChanged: (v) => setState(() => _search = v), maxWidth: 280),
             ),
             const SizedBox(height: 16),
 
@@ -340,6 +356,23 @@ class _DocActions {
                       icon: const Icon(Icons.edit_outlined, size: 16, color: AppColors.text2),
                       label: Text('Modifier', style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text2)),
                     ),
+                  // Dupliquer : un NOUVEAU brouillon reprend client, objet,
+                  // projet et lignes ; il reçoit son propre numéro quand le
+                  // manager l'enregistre. Les quantités livrées repartent à 0.
+                  if (type == 'proforma')
+                    TextButton.icon(
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        context.read<AppState>().ouvrirProformaDepuisModele(DocumentItem(
+                          id: 0, numero: '', date: '',
+                          clientId: doc.clientId, client: doc.client, clientAddr: doc.clientAddr,
+                          objet: doc.objet, montant: 0, statut: 'cours', projetId: doc.projetId,
+                          lines: [for (final l in doc.lines) l.copie()..qteLivree = 0],
+                        ));
+                      },
+                      icon: const Icon(Icons.copy_all_outlined, size: 16, color: AppColors.text2),
+                      label: Text('Dupliquer', style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text2)),
+                    ),
                   TextButton.icon(
                     onPressed: () => printPdf(context),
                     icon: const Icon(Icons.print_outlined, size: 16, color: AppColors.text2),
@@ -347,7 +380,7 @@ class _DocActions {
                   ),
                   TextButton.icon(
                     onPressed: () => downloadPdf(context),
-                    icon: const Icon(Icons.download_outlined, size: 16, color: AppColors.primary),
+                    icon: Icon(Icons.download_outlined, size: 16, color: AppColors.primary),
                     label: Text('Télécharger PDF', style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.primary)),
                   ),
                 ]),
@@ -369,8 +402,9 @@ class _DocActions {
 
   Future<void> downloadPdf(BuildContext context) async {
     try {
+      final prefixe = context.read<AppState>().settings.prefix;
       final path = await PdfGenerator.saveWithDialog(
-          bytes: await _buildPdf(context), type: type, numero: doc.numero);
+          bytes: await _buildPdf(context), type: type, numero: doc.numero, prefixe: prefixe);
       if (context.mounted && path != null) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text('PDF enregistré :\n$path', style: const TextStyle(fontSize: 13)),
@@ -576,7 +610,7 @@ class _DocActions {
           ),
           TextButton.icon(
             onPressed: () { Navigator.of(ctx).pop(); showFullDocument(context); },
-            icon: const Icon(Icons.description_outlined, size: 16, color: AppColors.primary),
+            icon: Icon(Icons.description_outlined, size: 16, color: AppColors.primary),
             label: Text('Voir le document', style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.primary)),
           ),
           TextButton(

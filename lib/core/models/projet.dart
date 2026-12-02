@@ -117,8 +117,14 @@ class Projet {
   /// dates encore en variables locales, pas encore assemblées en `Projet`.
   /// Un seul endroit encode la règle (lot G, hygiène) : la comparaison ne
   /// vivait auparavant qu'ici, dupliquée en ligne dans le formulaire.
+  ///
+  /// Comparaison AU JOUR : le début par défaut d'un nouveau projet porte
+  /// l'heure de la saisie (14 h 30), le sélecteur de date rend minuit — un
+  /// projet d'un jour (fin = aujourd'hui) était donc refusé comme « fin
+  /// antérieure au début ».
   static bool periodeEstValide(DateTime debut, DateTime finPrevue) =>
-      !finPrevue.isBefore(debut);
+      !DateTime(finPrevue.year, finPrevue.month, finPrevue.day)
+          .isBefore(DateTime(debut.year, debut.month, debut.day));
 
   Map<String, dynamic> toJson() => {
     'id': id, 'nom': nom, 'type': type, 'mode': mode.name,

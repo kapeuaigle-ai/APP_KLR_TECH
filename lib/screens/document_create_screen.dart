@@ -7,6 +7,8 @@ import '../core/theme.dart';
 import '../core/models.dart';
 import '../core/app_state.dart';
 import '../core/utils.dart';
+import '../core/document_pagination.dart';
+import '../core/catalogue.dart';
 import '../core/pdf_generator.dart';
 import '../widgets/common.dart';
 import '../widgets/document_preview.dart';
@@ -18,7 +20,11 @@ import '../widgets/responsive.dart';
 class DocumentCreateScreen extends StatefulWidget {
   /// Proforma à modifier. `null` = création d'une nouvelle proforma.
   final DocumentItem? existing;
-  const DocumentCreateScreen({super.key, this.existing});
+  /// Brouillon de NOUVELLE proforma (duplication, proposition de l'IA) :
+  /// préremplit le formulaire sans reprendre ni numéro ni identifiant.
+  /// Ignoré si [existing] est fourni.
+  final DocumentItem? modele;
+  const DocumentCreateScreen({super.key, this.existing, this.modele});
 
   @override
   State<DocumentCreateScreen> createState() => _DocumentCreateScreenState();
@@ -63,7 +69,17 @@ class _DocumentCreateScreenState extends State<DocumentCreateScreen> {
   // d'enregistrer quoi que ce soit dans ce cas.
   bool get _verrouillee => _statut == 'validee';
 
-  double get _montant => _lines.fold(0, (s, l) => s + l.total);
+  // Seules les lignes portant une désignation comptent : ce sont les seules
+  // que l'enregistrement conserve (`_commit`) et que l'aperçu et le PDF
+  // impriment (`DocumentPagination.visible`). Sommer toutes les lignes
+  // affichait un TOTAL sans ligne correspondante, et la facture générée à la
+  // validation (qui resomme les lignes) ne valait plus la proforma.
+  double get _montant =>
+      DocumentPagination.visible(_lines).fold(0, (s, l) => s + l.total);
+
+  /// Nom du client choisi dans la liste, pour savoir si le texte du champ le
+  /// désigne encore (voir `_suivreClient`).
+  String? _clientNom;
 
   bool _saving = false;
   bool _downloading = false;
@@ -116,7 +132,10 @@ class _DocumentCreateScreenState extends State<DocumentCreateScreen> {
       projetId: _projetId,
       lines: _lines
           .where((l) => l.designation.trim().isNotEmpty)
-          .map((l) => LineItem(ref: l.ref, designation: l.designation, qte: l.qte, pu: l.pu))
+          // `copie()` et non un LineItem reconstruit : la quantité livrée,
+          // saisie depuis Projets, doit survivre à une modification de la
+          // proforma — sans quoi l'avancement physique retombait à zéro.
+          .map((l) => l.copie())
           .toList(),
     ));
   }
@@ -142,13 +161,70 @@ class _DocumentCreateScreenState extends State<DocumentCreateScreen> {
     state.setCreating(false);
   }
 
+  // ── Enregistrer + facture et BL ──────────────────────
+  // Une proforma annulée ou déjà validée ne se valide pas d'ici.
+  bool get _peutValider => !_verrouillee && _statut == 'cours';
+
+  /// Enregistre la proforma PUIS la valide : la facture et le bon de
+  /// livraison sont générés avec le même numéro, et la créance naît — le
+  /// même geste que « Validée » dans la liste des documents, en un clic
+  /// depuis la proforma préparée (notamment par l'IA).
+  Future<void> _enregistrerEtValider(AppState state) async {
+    if (DocumentPagination.visible(_lines).isEmpty) {
+      _showError('Ajoutez au moins une ligne avant de générer la facture.');
+      return;
+    }
+    final client = _clientCtrl.text.trim();
+    if (client.isEmpty) {
+      _showError('Renseignez le client avant de générer la facture : la créance est à son nom.');
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Text('Générer la facture et le BL ?', style: GoogleFonts.dmSans(
+            fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.text1)),
+        content: SizedBox(
+          width: dialogWidth(ctx, 420),
+          child: Text(
+            'La proforma est enregistrée puis validée : la facture et le bon de '
+            'livraison sont générés avec le même numéro, et une créance de '
+            '${Fmt.money(_montant)} sur $client entre dans le suivi.\n\n'
+            "À faire une fois l'offre acceptée par le client. Tant qu'aucun "
+            "règlement n'est enregistré, « Dévalider » dans la liste des "
+            "documents défait l'opération.",
+            style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2, height: 1.5)),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text('Annuler', style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2))),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text('Générer', style: GoogleFonts.dmSans(
+                  fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.primary))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _saving = true);
+    _commit(state);
+    state.validateProforma(_docId!);
+    final n = _committedNumero!;
+    _showSuccess('Proforma $n enregistrée — facture ${DocNumero.retype(n, 'facture')} '
+        'et BL ${DocNumero.retype(n, 'bl')} générés.');
+    state.setCreating(false);
+  }
+
   // ── Imprimer ─────────────────────────────────────────
   Future<void> _print(AppState state) async {
     try {
       _lockNumero(state);
       final bytes = await _buildPdf(state);
-      await PdfGenerator.printDoc(bytes);
-      _commit(state); // imprimé = document enregistré
+      final imprime = await PdfGenerator.printDoc(bytes);
+      // Imprimé = document enregistré. Une impression ANNULÉE ne consomme
+      // pas le numéro du jour, comme un téléchargement abandonné.
+      if (imprime) _commit(state);
     } catch (e) {
       if (mounted) _showError('Erreur impression : $e');
     }
@@ -162,7 +238,8 @@ class _DocumentCreateScreenState extends State<DocumentCreateScreen> {
       _lockNumero(state);
       final bytes = await _buildPdf(state);
       final path = await PdfGenerator.saveWithDialog(
-          bytes: bytes, type: _type, numero: _committedNumero!);
+          bytes: bytes, type: _type, numero: _committedNumero!,
+          prefixe: state.settings.prefix);
       if (path != null) {
         _commit(state); // le PDF a bien été enregistré → on consigne le document
         if (mounted) _showSuccess('PDF enregistré :\n$path');
@@ -222,13 +299,25 @@ class _DocumentCreateScreenState extends State<DocumentCreateScreen> {
       _objetCtrl.text = doc.objet;
       _dateCtrl.text = doc.dateAffichee;
       _clientId = doc.clientId;
+      _clientNom = doc.client;
       _projetId = doc.projetId;
       _statut = doc.statut;
-      _lines.addAll(doc.lines.map((l) =>
-          LineItem(ref: l.ref, designation: l.designation, qte: l.qte, pu: l.pu)));
+      _lines.addAll(doc.lines.map((l) => l.copie()));
+    } else if (widget.modele != null) {
+      final m = widget.modele!;
+      _clientCtrl.text = m.client;
+      _clientAddrCtrl.text = m.clientAddr;
+      _objetCtrl.text = m.objet;
+      _clientId = m.clientId;
+      _clientNom = m.clientId != null ? m.client : null;
+      _projetId = m.projetId;
+      for (var i = 0; i < m.lines.length; i++) {
+        _lines.add(m.lines[i].copie()..ref = _refFor(i));
+      }
     }
     // Une ligne vide de départ, pour saisir sans avoir à cliquer « Ajouter ».
     if (_lines.isEmpty) _lines.add(LineItem(ref: '01', designation: '', qte: 1, pu: 0));
+    _clientCtrl.addListener(_suivreClient);
     _clientCtrl.addListener(_rebuild);
     _clientAddrCtrl.addListener(_rebuild);
     _objetCtrl.addListener(_rebuild);
@@ -236,6 +325,17 @@ class _DocumentCreateScreenState extends State<DocumentCreateScreen> {
   }
 
   void _rebuild() => setState(() {});
+
+  /// Délie le client choisi dès que le nom saisi ne le désigne plus. Sans
+  /// cela, choisir « Alpha » puis retaper « Beta SARL » enregistrait le nom
+  /// de Beta avec l'id d'Alpha — et la créance générée à la validation était
+  /// comptée dans le chiffre d'affaires d'Alpha.
+  void _suivreClient() {
+    if (_clientId != null && _clientCtrl.text.trim() != _clientNom?.trim()) {
+      _clientId = null;
+      _clientNom = null;
+    }
+  }
 
   @override
   void dispose() {
@@ -292,9 +392,12 @@ class _DocumentCreateScreenState extends State<DocumentCreateScreen> {
     onLineChanged: () => setState(() {}),
     clients: state.clients,
     onClientSelected: (c) {
+      // L'id et le nom d'abord : changer le texte déclenche `_suivreClient`,
+      // qui doit alors reconnaître le client qu'on vient de choisir.
+      _clientId = c.id;
+      _clientNom = c.name;
       _clientCtrl.text = c.name;
       if (c.address.isNotEmpty) _clientAddrCtrl.text = c.address;
-      _clientId = c.id;
       setState(() {});
     },
     projets: state.projets,
@@ -352,6 +455,14 @@ class _DocumentCreateScreenState extends State<DocumentCreateScreen> {
               if (!phone) ...[
                 SecondaryBtn(label: 'Annuler', onTap: () => state.setCreating(false)),
                 const SizedBox(width: 12),
+                if (_peutValider) ...[
+                  SecondaryBtn(
+                    label: 'Enregistrer + facture et BL',
+                    icon: Icons.receipt_long_outlined,
+                    onTap: _saving ? null : () => _enregistrerEtValider(state),
+                  ),
+                  const SizedBox(width: 12),
+                ],
                 PrimaryBtn(
                   label: _saving ? 'Enregistrement...' : 'Enregistrer',
                   icon: Icons.save_outlined,
@@ -424,18 +535,28 @@ class _DocumentCreateScreenState extends State<DocumentCreateScreen> {
           border: Border(top: BorderSide(color: AppColors.border)),
         ),
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-        child: Row(children: [
-          Expanded(child: SecondaryBtn(
-            label: 'Aperçu',
-            icon: Icons.remove_red_eye_outlined,
-            onTap: () => _ouvrirApercu(state),
-          )),
-          const SizedBox(width: 10),
-          Expanded(child: PrimaryBtn(
-            label: _saving ? 'Enregistrement...' : 'Enregistrer',
-            icon: Icons.save_outlined,
-            onTap: (_saving || _verrouillee) ? null : () => _saveDocument(state),
-          )),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (_peutValider) ...[
+            SecondaryBtn(
+              label: 'Enregistrer + facture et BL',
+              icon: Icons.receipt_long_outlined,
+              onTap: _saving ? null : () => _enregistrerEtValider(state),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Row(children: [
+            Expanded(child: SecondaryBtn(
+              label: 'Aperçu',
+              icon: Icons.remove_red_eye_outlined,
+              onTap: () => _ouvrirApercu(state),
+            )),
+            const SizedBox(width: 10),
+            Expanded(child: PrimaryBtn(
+              label: _saving ? 'Enregistrement...' : 'Enregistrer',
+              icon: Icons.save_outlined,
+              onTap: (_saving || _verrouillee) ? null : () => _saveDocument(state),
+            )),
+          ]),
         ]),
       ),
     ]);
@@ -478,7 +599,7 @@ class _ApercuPleinEcran extends StatelessWidget {
           ),
           IconButton(
             tooltip: 'Enregistrer le PDF',
-            icon: const Icon(Icons.download_outlined, size: 20, color: AppColors.primary),
+            icon: Icon(Icons.download_outlined, size: 20, color: AppColors.primary),
             onPressed: onDownload,
           ),
           const SizedBox(width: 4),
@@ -604,7 +725,11 @@ class _FormPanel extends StatelessWidget {
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             for (var i = 0; i < lines.length; i++)
               _LineRow(
-                key: ValueKey(i),
+                // Clé liée à la LIGNE, pas à sa position : avec l'index,
+                // supprimer la 1re ligne laissait ses textes affichés sur la
+                // rangée désormais liée à la 2e, et la saisie suivante y
+                // écrivait le mélange des deux.
+                key: ObjectKey(lines[i]),
                 line: lines[i],
                 canRemove: lines.length > 1,
                 onRemove: () => onRemoveLine(i),
@@ -632,7 +757,7 @@ class _FormPanel extends StatelessWidget {
             ]),
             const SizedBox(height: 6),
             ...lines.asMap().entries.map((e) => _LineRow(
-              key: ValueKey(e.key),
+              key: ObjectKey(e.value), // voir la variante téléphone
               line: e.value,
               canRemove: lines.length > 1,
               onRemove: () => onRemoveLine(e.key),
@@ -644,7 +769,7 @@ class _FormPanel extends StatelessWidget {
         GestureDetector(
           onTap: onAddLine,
           child: Row(children: [
-            const Icon(Icons.add_circle_outline, size: 16, color: AppColors.primary),
+            Icon(Icons.add_circle_outline, size: 16, color: AppColors.primary),
             const SizedBox(width: 6),
             Text('Ajouter une ligne',
                 style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.primary, fontWeight: FontWeight.w600)),
@@ -662,6 +787,9 @@ class _FormPanel extends StatelessWidget {
 // ─────────────────────────────────────────────────────────
 //  Client Autocomplete
 // ─────────────────────────────────────────────────────────
+/// Contrôleurs d'`Autocomplete` déjà reliés au champ client de l'écran.
+final _ecouteurPose = Expando<bool>();
+
 class _ClientAutocomplete extends StatelessWidget {
   final TextEditingController controller;
   final List<Client> clients;
@@ -691,9 +819,15 @@ class _ClientAutocomplete extends StatelessWidget {
           if (fieldCtrl.text != controller.text && controller.text.isNotEmpty) {
             fieldCtrl.text = controller.text;
           }
-          fieldCtrl.addListener(() {
-            if (fieldCtrl.text != controller.text) controller.text = fieldCtrl.text;
-          });
+          // Un seul écouteur par contrôleur : ce constructeur est rappelé à
+          // chaque reconstruction de l'écran (une par frappe), et chaque
+          // appel en ajoutait un de plus.
+          if (_ecouteurPose[fieldCtrl] != true) {
+            _ecouteurPose[fieldCtrl] = true;
+            fieldCtrl.addListener(() {
+              if (fieldCtrl.text != controller.text) controller.text = fieldCtrl.text;
+            });
+          }
           return TextField(
             controller: fieldCtrl,
             focusNode: focusNode,
@@ -750,7 +884,7 @@ InputDecoration _inputDeco(String hint) => InputDecoration(
   filled: true, fillColor: AppColors.bg,
   border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
   enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
-  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.primary)),
+  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: AppColors.primary)),
   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
   isDense: true,
 );
@@ -815,6 +949,7 @@ class _LineRow extends StatefulWidget {
 
 class _LineRowState extends State<_LineRow> {
   late TextEditingController _desCtrl, _qteCtrl, _puCtrl;
+  final _desFocus = FocusNode();
 
   @override
   void initState() {
@@ -831,21 +966,78 @@ class _LineRowState extends State<_LineRow> {
   }
 
   @override
-  void dispose() { _desCtrl.dispose(); _qteCtrl.dispose(); _puCtrl.dispose(); super.dispose(); }
+  void dispose() { _desCtrl.dispose(); _qteCtrl.dispose(); _puCtrl.dispose(); _desFocus.dispose(); super.dispose(); }
+
+  /// Désignation avec suggestions du catalogue (articles déjà facturés) :
+  /// choisir une suggestion reprend aussi le dernier prix pratiqué.
+  Widget _designation(LineItem line) => RawAutocomplete<ArticleCatalogue>(
+    textEditingController: _desCtrl,
+    focusNode: _desFocus,
+    optionsBuilder: (v) {
+      if (!mounted) return const [];
+      final docs = context.read<AppState>().documents;
+      return Catalogue.rechercher(Catalogue.depuis(docs), v.text)
+          .where((a) => a.designation != v.text.trim());
+    },
+    displayStringForOption: (a) => a.designation,
+    onSelected: (a) {
+      line.designation = a.designation;
+      line.pu = a.dernierPrix;
+      _puCtrl.text = a.dernierPrix.toStringAsFixed(0);
+      widget.onChanged();
+    },
+    fieldViewBuilder: (ctx, ctrl, focus, onSubmit) => _tf(ctrl, focusNode: focus,
+        hint: 'Désignation du produit/service',
+        onChanged: (v) { line.designation = v; widget.onChanged(); }),
+    optionsViewBuilder: (ctx, onSelected, options) => Align(
+      alignment: Alignment.topLeft,
+      child: Material(
+        elevation: 4,
+        borderRadius: BorderRadius.circular(8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 380, maxHeight: 240),
+          child: ListView(
+            shrinkWrap: true, padding: EdgeInsets.zero,
+            children: [
+              for (final a in options)
+                InkWell(
+                  onTap: () => onSelected(a),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    child: Row(children: [
+                      Expanded(child: Text(a.designation, overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text1))),
+                      const SizedBox(width: 10),
+                      Text(Fmt.money(a.dernierPrix), style: GoogleFonts.dmSans(
+                          fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.text2)),
+                    ]),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 
   Widget _cell(Widget child) => Padding(padding: const EdgeInsets.only(bottom: 8), child: child);
 
-  TextField _tf(TextEditingController ctrl, {String hint = '', bool numeric = false, required ValueChanged<String> onChanged}) => TextField(
-    controller: ctrl, onChanged: onChanged,
+  TextField _tf(TextEditingController ctrl, {String hint = '', bool numeric = false,
+      FocusNode? focusNode, required ValueChanged<String> onChanged}) => TextField(
+    controller: ctrl, onChanged: onChanged, focusNode: focusNode,
     keyboardType: numeric ? TextInputType.number : TextInputType.text,
-    inputFormatters: numeric ? [FilteringTextInputFormatter.digitsOnly] : null,
+    // 12 chiffres au plus : au-delà, une faute de frappe produisait un prix
+    // que ni le total ni le montant en lettres ne savaient écrire.
+    inputFormatters: numeric
+        ? [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(12)]
+        : null,
     style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text1),
     decoration: InputDecoration(
       hintText: hint, hintStyle: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text3),
       filled: true, fillColor: AppColors.bg,
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: AppColors.border)),
       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: AppColors.border)),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: AppColors.primary)),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: AppColors.primary)),
       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8), isDense: true,
     ),
   );
@@ -863,8 +1055,7 @@ class _LineRowState extends State<_LineRow> {
   Widget build(BuildContext context) {
     final line = widget.line;
 
-    final designation = _tf(_desCtrl, hint: 'Désignation du produit/service',
-        onChanged: (v) { line.designation = v; widget.onChanged(); });
+    final designation = _designation(line);
     final qte = _tf(_qteCtrl, numeric: true,
         onChanged: (v) { line.qte = int.tryParse(v) ?? 1; widget.onChanged(); });
     final pu = _tf(_puCtrl, hint: '0', numeric: true,

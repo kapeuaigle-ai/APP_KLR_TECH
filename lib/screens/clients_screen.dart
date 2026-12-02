@@ -261,7 +261,7 @@ void showClientDetail(BuildContext context, Client c) {
               Navigator.of(ctx).pop();
               showClientDialog(context, existing: client);
             },
-            icon: const Icon(Icons.edit_outlined, size: 16, color: AppColors.primary),
+            icon: Icon(Icons.edit_outlined, size: 16, color: AppColors.primary),
             label: Text('Modifier', style: GoogleFonts.dmSans(
                 fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.primary)),
           ),
@@ -434,7 +434,7 @@ class _DialogField extends StatelessWidget {
           filled: true, fillColor: AppColors.bg,
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
-          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.primary)),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: AppColors.primary)),
           contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           isDense: true,
         ),

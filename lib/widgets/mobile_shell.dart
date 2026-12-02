@@ -5,51 +5,67 @@ import '../core/theme.dart';
 import '../core/models.dart';
 import '../core/app_state.dart';
 import '../core/avancement.dart';
-import 'klr_logo.dart';
+import 'logo_entreprise.dart';
+import 'recherche_globale.dart';
 
 // ─────────────────────────────────────────────────────────
 //  Navigation téléphone
 //
-//  La sidebar de bureau est remplacée par une barre du bas (les quatre
-//  écrans du quotidien) et une feuille « Plus » (le reste). L'état de
-//  navigation reste celui d'AppState : seul le rendu change.
+//  Le téléphone ne reçoit pas l'application de bureau en réduction : il en
+//  reçoit le strict nécessaire. Le manager y consulte et saisit sur le
+//  terrain — documents, projets, clients, engagements. Tout ce qui relève de
+//  l'analyse ou de l'administration reste au bureau, sur grand écran :
 //
-//  Projets figure bien dans la barre du bas. Il en avait été retiré quand le
-//  Kanban se manipulait au glisser-déposer, geste qui ne se transpose pas au
-//  doigt ; le tableau est depuis passé en lecture seule (les colonnes se
-//  déduisent de `Avancement.calculer`), donc ce motif a disparu. C'est même
-//  l'écran le plus utile en déplacement : avancement réalisé / encaissé,
-//  échéances dépassées et relances client. Sur téléphone il se présente en
-//  sections verticales, pas en colonnes à balayer (§ projets_screen.dart).
+//    · Tableau de bord — quatre cartes et deux graphiques qui ne font que
+//      résumer ce que Projets et Suivi montrent déjà en détail ;
+//    · Comptabilité (onglet de Suivi) — bilan mensuel, clôture, dîme
+//      rattachée : de la lecture de tableaux, pas du travail au pouce ;
+//    · Activités — journal de bord, consultation d'audit ;
+//    · Rapports — exports et synthèses de période ;
+//    · Données (onglet de Paramètres) — export, import, réinitialisation :
+//      des opérations irréversibles qui n'ont rien à faire au bout du pouce.
 //
-//  Clients cède sa place dans la barre et rejoint « Plus » : on consulte
-//  l'avancement tous les jours, on modifie une fiche client rarement.
+//  Ces écrans ne sont pas supprimés du code : ils restent entiers sur
+//  bureau. Seule la navigation téléphone les ignore, et `isPhoneUnreachable`
+//  rabat l'état s'il pointe dessus (fenêtre Windows rétrécie, par exemple).
 // ─────────────────────────────────────────────────────────
 
+/// Écran d'accueil sur téléphone.
+///
+/// Le tableau de bord n'y est plus accessible : c'est Documents qui prend sa
+/// place, l'écran par lequel commence la journée sur le terrain.
+const NavScreen kPhoneHomeScreen = NavScreen.documents;
+
 /// Les quatre destinations de la barre du bas, dans l'ordre.
+///
+/// Clients revient dans la barre depuis que le tableau de bord l'a quittée :
+/// il reste quatre écrans du quotidien, donc autant les donner tous en un
+/// seul geste plutôt que d'en cacher un derrière « Plus ».
 const _bottomItems = <(NavScreen, String, IconData)>[
-  (NavScreen.dashboard, 'Bord',    Icons.grid_view_rounded),
   (NavScreen.documents, 'Docs',    Icons.description_outlined),
   (NavScreen.projets,   'Projets', Icons.dashboard_customize_outlined),
+  (NavScreen.clients,   'Clients', Icons.person_outline_rounded),
   (NavScreen.suivi,     'Suivi',   Icons.check_box_outlined),
 ];
 
 /// Les destinations reléguées dans la feuille « Plus ».
 const _moreItems = <(NavScreen, String, IconData)>[
-  (NavScreen.clients,    'Clients',    Icons.person_outline_rounded),
+  (NavScreen.assistant,  'Assistant',  Icons.auto_awesome_outlined),
   (NavScreen.gantt,      'Gantt',      Icons.bar_chart_rounded),
-  (NavScreen.activites,  'Activités',  Icons.show_chart_rounded),
-  (NavScreen.rapports,   'Rapports',   Icons.insert_chart_outlined_rounded),
   (NavScreen.parametres, 'Paramètres', Icons.settings_outlined),
 ];
 
-/// Écrans inaccessibles sur téléphone.
+/// Écrans réservés au bureau : aucune entrée de navigation sur téléphone.
 ///
-/// Plus aucun : tous les écrans de `NavScreen` ont désormais une entrée de
-/// navigation sur téléphone. La fonction est conservée parce que la coquille
-/// s'en sert pour rabattre l'état sur le tableau de bord — s'il faut à
-/// nouveau réserver un écran au bureau, c'est le seul endroit à changer.
-bool isPhoneUnreachable(NavScreen screen) => false;
+/// C'est le seul endroit à changer pour ouvrir ou fermer un écran au
+/// téléphone. La coquille s'en sert pour rabattre l'état sur
+/// [kPhoneHomeScreen] quand l'écran courant devient inaccessible.
+bool isPhoneUnreachable(NavScreen screen) => switch (screen) {
+  NavScreen.dashboard => true,
+  NavScreen.activites => true,
+  NavScreen.rapports  => true,
+  _ => false,
+};
 
 /// Coquille téléphone : barre haute compacte, contenu, barre du bas.
 class MobileShell extends StatelessWidget {
@@ -61,15 +77,18 @@ class MobileShell extends StatelessWidget {
     final state = context.watch<AppState>();
 
     // Index de l'onglet actif, ou null si l'écran courant vit dans « Plus ».
-    final current = _bottomItems.indexWhere((i) => i.$1 == state.screen);
+    // Modules hors licence : leurs entrées disparaissent de la barre.
+    final items = [for (final i in _bottomItems) if (state.ecranActif(i.$1)) i];
+    final current = items.indexWhere((i) => i.$1 == state.screen);
 
     return Scaffold(
       backgroundColor: AppColors.bg,
       appBar: const _MobileAppBar(),
       body: child,
       bottomNavigationBar: _BottomBar(
+        items: items,
         currentIndex: current,
-        onSelect: (i) => state.navigate(_bottomItems[i].$1),
+        onSelect: (i) => state.navigate(items[i].$1),
         onMore: () => _showMoreSheet(context, state),
       ),
     );
@@ -93,18 +112,19 @@ class _MobileAppBar extends StatelessWidget implements PreferredSizeWidget {
       shape: const Border(bottom: BorderSide(color: AppColors.border)),
       titleSpacing: 16,
       title: Row(children: [
-        const KlrLogo(height: 26, markOnly: true),
+        LogoEntreprise(logo: context.watch<AppState>().settings.logo,
+            nom: context.watch<AppState>().settings.nomAffiche, height: 26),
         const SizedBox(width: 10),
-        Text('KLR TECH', style: GoogleFonts.dmSans(
+        Flexible(child: Text(context.watch<AppState>().settings.nomAffiche, overflow: TextOverflow.ellipsis, style: GoogleFonts.dmSans(
           fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text1,
           letterSpacing: 0.3,
-        )),
+        ))),
       ]),
       actions: [
         IconButton(
           tooltip: 'Rechercher',
           icon: const Icon(Icons.search, size: 21, color: AppColors.text2),
-          onPressed: () => _showSearchSheet(context),
+          onPressed: () => ouvrirRechercheGlobale(context),
         ),
         _NotificationsAction(),
         IconButton(
@@ -198,57 +218,6 @@ class _NotificationsAction extends StatelessWidget {
   }
 }
 
-// ── Recherche ─────────────────────────────────────────────
-/// La recherche de l'en-tête de bureau n'a pas la place de rester visible :
-/// elle devient une feuille dédiée. Comme sur bureau, le champ n'est pas
-/// encore relié à une recherche globale — chaque écran a la sienne.
-void _showSearchSheet(BuildContext context) {
-  showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-    ),
-    builder: (ctx) => Padding(
-      // Remonte la feuille au-dessus du clavier.
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-      child: SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const _SheetGrip(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-            child: TextField(
-              autofocus: true,
-              style: GoogleFonts.dmSans(fontSize: 15, color: AppColors.text1),
-              decoration: InputDecoration(
-                hintText: 'Rechercher...',
-                hintStyle: GoogleFonts.dmSans(fontSize: 15, color: AppColors.text3),
-                prefixIcon: const Icon(Icons.search, size: 20, color: AppColors.text3),
-                filled: true,
-                fillColor: AppColors.bg,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: AppColors.border),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: AppColors.border),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: AppColors.primary),
-                ),
-              ),
-              onSubmitted: (_) => Navigator.of(ctx).pop(),
-            ),
-          ),
-        ]),
-      ),
-    ),
-  );
-}
-
 // ── Feuille « Plus » ──────────────────────────────────────
 void _showMoreSheet(BuildContext context, AppState state) {
   showModalBottomSheet<void>(
@@ -260,7 +229,7 @@ void _showMoreSheet(BuildContext context, AppState state) {
     builder: (ctx) => SafeArea(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         const _SheetGrip(),
-        ..._moreItems.map((item) {
+        ..._moreItems.where((i) => state.ecranActif(i.$1)).map((item) {
           final (screen, label, icon) = item;
           final active = state.screen == screen;
           return ListTile(
@@ -272,7 +241,7 @@ void _showMoreSheet(BuildContext context, AppState state) {
               color: active ? AppColors.primary : AppColors.text1,
             )),
             trailing: active
-                ? const Icon(Icons.check, size: 18, color: AppColors.primary)
+                ? Icon(Icons.check, size: 18, color: AppColors.primary)
                 : null,
             onTap: () {
               Navigator.of(ctx).pop();
@@ -306,6 +275,7 @@ class _SheetGrip extends StatelessWidget {
 
 // ── Barre du bas ──────────────────────────────────────────
 class _BottomBar extends StatelessWidget {
+  final List<(NavScreen, String, IconData)> items;
   /// Index de l'onglet actif, ou -1 quand l'écran courant vit dans « Plus »
   /// (auquel cas c'est « Plus » qui est mis en avant).
   final int currentIndex;
@@ -313,6 +283,7 @@ class _BottomBar extends StatelessWidget {
   final VoidCallback onMore;
 
   const _BottomBar({
+    required this.items,
     required this.currentIndex,
     required this.onSelect,
     required this.onMore,
@@ -331,10 +302,10 @@ class _BottomBar extends StatelessWidget {
         child: SizedBox(
           height: 58,
           child: Row(children: [
-            for (var i = 0; i < _bottomItems.length; i++)
+            for (var i = 0; i < items.length; i++)
               Expanded(child: _BarButton(
-                label: _bottomItems[i].$2,
-                icon: _bottomItems[i].$3,
+                label: items[i].$2,
+                icon: items[i].$3,
                 active: i == currentIndex,
                 onTap: () => onSelect(i),
               )),

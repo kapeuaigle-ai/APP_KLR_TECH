@@ -24,6 +24,8 @@ class MemoryStore implements Store {
   void write(String d) { data = d; writes++; }
   @override
   Future<void> writeBackup(String d) async {}
+  @override
+  Future<String?> mettreDeCote(String d, String motif) async => null;
 }
 
 void main() {

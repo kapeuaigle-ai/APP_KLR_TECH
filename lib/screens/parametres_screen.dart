@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
+import '../core/profil.dart';
+import '../core/models.dart';
+import '../core/utils.dart';
+import '../widgets/logo_entreprise.dart';
+import 'activation_screen.dart';
+import 'parametres_apparence.dart';
 import '../core/theme.dart';
 import '../core/app_state.dart';
 import '../core/signature_image.dart';
@@ -10,6 +16,7 @@ import '../core/version.dart';
 import '../widgets/common.dart';
 import '../widgets/signature_pad.dart';
 import '../widgets/responsive.dart';
+import 'parametres_extra.dart';
 
 class ParametresScreen extends StatefulWidget {
   const ParametresScreen({super.key});
@@ -21,6 +28,15 @@ class ParametresScreen extends StatefulWidget {
 class _ParametresScreenState extends State<ParametresScreen> {
   int _tab = 0;
   bool _saved = false;
+  /// Onglet demandé à l'ouverture (« IA » depuis une invitation), résolu
+  /// au premier build, quand la liste des onglets de l'appareil est connue.
+  String? _ongletDemande;
+
+  @override
+  void initState() {
+    super.initState();
+    _ongletDemande = context.read<AppState>().prendreOngletParametres();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +53,36 @@ class _ParametresScreenState extends State<ParametresScreen> {
   }
 
   Widget _contenu(BuildContext context) {
+    // « Données » est un onglet de bureau : export, import et
+    // réinitialisation sont des opérations irréversibles portant sur tout le
+    // fichier de sauvegarde — on ne les met pas à portée de pouce, et le
+    // chemin du dossier de données ne se lit de toute façon que sur le poste
+    // où il existe.
+    // Comme pour Suivi : le jeu d'onglets suit l'APPAREIL, pas la largeur
+    // courante — sinon tourner le téléphone en paysage ramenait « Données ».
+    final compact = isCompactDevice(context);
+    final onglets = <(String, Widget)>[
+      // Clé sur le profil : un profil importé pendant que l'onglet est
+      // ouvert recharge ses champs.
+      ('Entreprise', _EntrepriseTab(key: ValueKey(context.watch<AppState>().profil?.emisLe),
+          onSaved: () => setState(() => _saved = true))),
+      ('Apparence', const ApparenceTab()),
+      ('Facturation', _FacturationTab(key: ValueKey(context.watch<AppState>().profil?.emisLe),
+          onSaved: () => setState(() => _saved = true))),
+      ('Sécurité', const _SecuriteTab()),
+      if (context.watch<AppState>().moduleActif('assistant')) ('IA', const IaReglagesTab()),
+      if (context.watch<AppState>().moduleActif('synchro')) ('Synchronisation', const SynchroTab()),
+      if (!compact) ('Données', const _DonneesTab()),
+    ];
+    if (_ongletDemande != null) {
+      final i = onglets.indexWhere((o) => o.$1 == _ongletDemande);
+      if (i >= 0) _tab = i;
+      _ongletDemande = null;
+    }
+    // Borné : la fenêtre Windows peut passer sous le seuil alors que
+    // « Données » est ouvert, et la liste perd alors son dernier élément.
+    final tab = _tab.clamp(0, onglets.length - 1);
+
     return SingleChildScrollView(
       padding: pagePadding(context),
       child: ConstrainedBox(
@@ -53,41 +99,47 @@ class _ParametresScreenState extends State<ParametresScreen> {
               ]),
               // Témoin d'enregistrement : un badge, pas un bouton — il garde
               // sa taille naturelle et reste à gauche quand il passe dessous.
-              right: Align(
-                alignment: Alignment.centerLeft,
-                child: AnimatedOpacity(
-                  opacity: _saved ? 1 : 0,
-                  duration: const Duration(milliseconds: 300),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: AppColors.greenBg,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: AppColors.green.withAlpha(76)),
+              //
+              // Sur téléphone il est RETIRÉ de l'arbre tant qu'il n'y a rien
+              // à annoncer, au lieu d'être seulement rendu transparent :
+              // `StackingRow` l'empile sous le titre, où un badge invisible
+              // creusait ~50 px de vide permanent entre le sous-titre et les
+              // onglets. Sur grand écran il partage la ligne du titre et ne
+              // coûte aucune hauteur, donc le fondu y est conservé.
+              right: (isPhone(context) && !_saved)
+                  ? const SizedBox.shrink()
+                  : Align(
+                      alignment: Alignment.centerLeft,
+                      child: AnimatedOpacity(
+                        opacity: _saved ? 1 : 0,
+                        duration: const Duration(milliseconds: 300),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: AppColors.greenBg,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: AppColors.green.withAlpha(76)),
+                          ),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            const Icon(Icons.check_circle_outline, size: 14, color: AppColors.green),
+                            const SizedBox(width: 6),
+                            Text('Modifications enregistrées', style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.green)),
+                          ]),
+                        ),
+                      ),
                     ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      const Icon(Icons.check_circle_outline, size: 14, color: AppColors.green),
-                      const SizedBox(width: 6),
-                      Text('Modifications enregistrées', style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.green)),
-                    ]),
-                  ),
-                ),
-              ),
             ),
             const SizedBox(height: 24),
 
             // ── Tabs ─────────────────────────────────────────
             AppTabBar(
-              tabs: const ['Entreprise', 'Facturation', 'Sécurité', 'Données'],
-              selected: _tab,
+              tabs: [for (final o in onglets) o.$1],
+              selected: tab,
               onChanged: (i) => setState(() { _tab = i; _saved = false; }),
             ),
             const SizedBox(height: 20),
 
-            if (_tab == 0) _EntrepriseTab(onSaved: () => setState(() => _saved = true))
-            else if (_tab == 1) _FacturationTab(onSaved: () => setState(() => _saved = true))
-            else if (_tab == 2) const _SecuriteTab()
-            else const _DonneesTab(),
+            onglets[tab].$2,
           ],
         ),
       ),
@@ -136,7 +188,7 @@ class _PiedDePage extends StatelessWidget {
               spacing: 16, runSpacing: 6,
               alignment: WrapAlignment.spaceBetween,
               children: [
-                Text('KLR TECH · Gestion — version $kAppVersion', style: style),
+                Text('$kNomLogiciel — version $kAppVersion', style: style),
                 Text(kAppAuthor, style: style.copyWith(fontWeight: FontWeight.w600)),
               ],
             ),
@@ -150,19 +202,20 @@ class _PiedDePage extends StatelessWidget {
 // ── Entreprise Tab ────────────────────────────────────────
 class _EntrepriseTab extends StatefulWidget {
   final VoidCallback onSaved;
-  const _EntrepriseTab({required this.onSaved});
+  const _EntrepriseTab({super.key, required this.onSaved});
 
   @override
   State<_EntrepriseTab> createState() => _EntrepriseTabState();
 }
 
 class _EntrepriseTabState extends State<_EntrepriseTab> {
-  late TextEditingController _company, _address, _bp, _rccm, _regime, _tel, _email;
+  late TextEditingController _marque, _company, _address, _bp, _rccm, _regime, _tel, _email;
 
   @override
   void initState() {
     super.initState();
     final s = context.read<AppState>().settings;
+    _marque = TextEditingController(text: s.marque);
     _company = TextEditingController(text: s.company);
     _address = TextEditingController(text: s.address);
     _bp = TextEditingController(text: s.bp);
@@ -174,21 +227,29 @@ class _EntrepriseTabState extends State<_EntrepriseTab> {
 
   @override
   void dispose() {
-    _company.dispose(); _address.dispose(); _bp.dispose(); _rccm.dispose();
+    _marque.dispose(); _company.dispose(); _address.dispose(); _bp.dispose(); _rccm.dispose();
     _regime.dispose(); _tel.dispose(); _email.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final gere = context.watch<AppState>().profilGere;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (gere) ...[
+        const _LicenceCard(),
+        const SizedBox(height: 16),
+      ],
       ResponsiveSplit(
       sideWidth: 280,
       breakpoint: 780,
       main: CardBox(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Informations de l\'entreprise', style: GoogleFonts.dmSans(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text1)),
         const SizedBox(height: 20),
-        _SettingField(label: 'NOM DE L\'ENTREPRISE', ctrl: _company),
+        _SettingField(label: 'NOM DE L\'ENTREPRISE (raison sociale)', ctrl: _company),
+        const SizedBox(height: 14),
+        _SettingField(label: 'NOM COURT', ctrl: _marque,
+            hint: "Affiché dans l'application et en tête des documents. Vide = raison sociale."),
         const SizedBox(height: 14),
         _SettingField(label: 'ADRESSE', ctrl: _address),
         const SizedBox(height: 14),
@@ -207,6 +268,7 @@ class _EntrepriseTabState extends State<_EntrepriseTab> {
         Align(alignment: Alignment.centerRight, child: PrimaryBtn(label: 'Enregistrer', icon: Icons.save_outlined, onTap: () {
           final state = context.read<AppState>();
           final s = state.settings;
+          s.marque = _marque.text.trim();
           s.company = _company.text;
           s.address = _address.text;
           s.bp = _bp.text;
@@ -227,12 +289,7 @@ class _EntrepriseTabState extends State<_EntrepriseTab> {
           decoration: BoxDecoration(color: AppColors.bg, borderRadius: BorderRadius.circular(8)),
           child: Consumer<AppState>(builder: (ctx, state, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              Container(
-                width: 28, height: 28,
-                decoration: const BoxDecoration(color: AppColors.primary, shape: BoxShape.circle),
-                alignment: Alignment.center,
-                child: Text('KL', style: GoogleFonts.dmSans(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
-              ),
+              LogoEntreprise(logo: state.settings.logo, nom: state.settings.nomAffiche, height: 28),
               const SizedBox(width: 8),
               Expanded(child: Text(state.settings.company, style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.text1))),
             ]),
@@ -368,7 +425,7 @@ class _SecuriteTabState extends State<_SecuriteTab> {
           filled: true, fillColor: AppColors.bg,
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
-          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.primary)),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: AppColors.primary)),
           contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
           isDense: true,
         ),
@@ -405,7 +462,7 @@ class _SecuriteTabState extends State<_SecuriteTab> {
 
       CardBox(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Icon(Icons.lock_outline_rounded, size: 18, color: AppColors.primary),
+          Icon(Icons.lock_outline_rounded, size: 18, color: AppColors.primary),
           const SizedBox(width: 8),
           Text('Sécurité', style: GoogleFonts.dmSans(
               fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text1)),
@@ -496,6 +553,14 @@ class _DonneesTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SauvegardesCard(),
+      const SizedBox(height: 16),
+      _zone(context),
+    ]);
+  }
+
+  Widget _zone(BuildContext context) {
     return CardBox(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('Sauvegarde', style: GoogleFonts.dmSans(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text1)),
       const SizedBox(height: 6),
@@ -558,7 +623,7 @@ class _SettingField extends StatelessWidget {
           filled: true, fillColor: AppColors.bg,
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
-          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.primary)),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: AppColors.primary)),
           contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           isDense: true,
         ),
@@ -574,7 +639,7 @@ class _SettingField extends StatelessWidget {
 // ── Facturation Tab ───────────────────────────────────────
 class _FacturationTab extends StatefulWidget {
   final VoidCallback onSaved;
-  const _FacturationTab({required this.onSaved});
+  const _FacturationTab({super.key, required this.onSaved});
 
   @override
   State<_FacturationTab> createState() => _FacturationTabState();
@@ -608,7 +673,7 @@ class _FacturationTabState extends State<_FacturationTab> {
       filled: true, fillColor: AppColors.bg,
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.primary)),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: AppColors.primary)),
       contentPadding: const EdgeInsets.all(12),
     ),
   );
@@ -639,7 +704,12 @@ class _FacturationTabState extends State<_FacturationTab> {
                   builder: (context, _) {
                     final depart = int.tryParse(_startNum.text.trim());
                     final n = (depart == null || depart < 1) ? 1 : depart;
-                    return Text('${_prefix.text}-P${n.toString().padLeft(2, '0')}-010126',
+                    // Date du jour sur 8 chiffres, exactement comme
+                    // `DocNumero.next` (l'exemple affichait l'année sur 2).
+                    final now = DateTime.now();
+                    final jour = '${now.day.toString().padLeft(2, '0')}'
+                        '${now.month.toString().padLeft(2, '0')}${now.year}';
+                    return Text('${_prefix.text}-P${n.toString().padLeft(2, '0')}-$jour',
                         style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.primary));
                   },
                 ),
@@ -687,6 +757,8 @@ class _FacturationTabState extends State<_FacturationTab> {
           widget.onSaved();
         })),
       ])),
+      const SizedBox(height: 16),
+      _TitresPiedCard(onSaved: widget.onSaved),
       const SizedBox(height: 16),
 
       _SignatureCard(onSaved: widget.onSaved),
@@ -851,6 +923,154 @@ class _SignatureCardState extends State<_SignatureCard> {
       const SizedBox(height: 20),
 
       Align(alignment: Alignment.centerRight, child: PrimaryBtn(label: 'Enregistrer', icon: Icons.save_outlined, onTap: _save)),
+    ]));
+  }
+}
+
+/// Profil d'entreprise installé : licence, modules, et import d'un profil
+/// mis à jour (renouvellement, nouveau module, nouveau logo…).
+class _LicenceCard extends StatefulWidget {
+  const _LicenceCard();
+  @override
+  State<_LicenceCard> createState() => _LicenceCardState();
+}
+
+class _LicenceCardState extends State<_LicenceCard> {
+  bool _enCours = false;
+
+  Future<void> _importer() async {
+    setState(() => _enCours = true);
+    final r = await importerProfil(context);
+    if (!mounted) return;
+    setState(() => _enCours = false);
+    if (r == '') return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(r ?? 'Profil mis à jour.', style: const TextStyle(fontSize: 13)),
+      backgroundColor: r == null ? AppColors.green : AppColors.red,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final p = state.profil!;
+    final style = GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2, height: 1.5);
+    final fin = p.expiration == null ? 'sans limite de durée' : "jusqu'au ${Fmt.jour(p.expiration!)}";
+    return CardBox(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        LogoEntreprise(logo: p.logo, nom: p.marque, height: 36),
+        const SizedBox(width: 12),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Licence ${p.marque}', style: GoogleFonts.dmSans(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text1)),
+          Text('Valable $fin · profil émis le ${Fmt.jour(p.emisLe.toLocal())}', style: style),
+        ])),
+      ]),
+      const SizedBox(height: 12),
+      Text('Modules inclus : ${kModules.entries.where((e) => p.module(e.key)).map((e) => e.value).join(', ').ifEmpty('fonctions de base uniquement')}',
+          style: style),
+      const SizedBox(height: 12),
+      Align(alignment: Alignment.centerRight, child: SecondaryBtn(
+        label: _enCours ? 'Vérification…' : 'Importer un profil mis à jour',
+        icon: Icons.file_open_outlined,
+        onTap: _enCours ? null : _importer,
+      )),
+    ]));
+  }
+}
+
+extension on String {
+  String ifEmpty(String autre) => isEmpty ? autre : this;
+}
+
+/// Champ texte multiligne des Paramètres.
+Widget champMultiligne(TextEditingController ctrl, int maxLines, {String? indice}) => TextField(
+  controller: ctrl,
+  maxLines: maxLines,
+  style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text1, height: 1.5),
+  decoration: InputDecoration(
+    hintText: indice,
+    hintStyle: GoogleFonts.dmSans(fontSize: 12.5, color: AppColors.text3),
+    filled: true, fillColor: AppColors.bg,
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
+    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
+    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: AppColors.primary)),
+    contentPadding: const EdgeInsets.all(12),
+  ),
+);
+
+/// Titres imprimés sur les documents et pied de page personnalisé.
+class _TitresPiedCard extends StatefulWidget {
+  final VoidCallback onSaved;
+  const _TitresPiedCard({required this.onSaved});
+  @override
+  State<_TitresPiedCard> createState() => _TitresPiedCardState();
+}
+
+class _TitresPiedCardState extends State<_TitresPiedCard> {
+  late final TextEditingController _proforma, _facture, _bl, _pied;
+
+  @override
+  void initState() {
+    super.initState();
+    final s = context.read<AppState>().settings;
+    _proforma = TextEditingController(text: s.titreProforma);
+    _facture = TextEditingController(text: s.titreFacture);
+    _bl = TextEditingController(text: s.titreBl);
+    _pied = TextEditingController(text: s.piedDePage);
+  }
+
+  @override
+  void dispose() {
+    _proforma.dispose(); _facture.dispose(); _bl.dispose(); _pied.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auto = context.watch<AppState>().settings.footerAuto;
+    return CardBox(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Personnalisation des documents', style: GoogleFonts.dmSans(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text1)),
+      const SizedBox(height: 4),
+      Text('Titres imprimés en tête des documents et texte du pied de page.',
+          style: GoogleFonts.dmSans(fontSize: 12.5, color: AppColors.text3, height: 1.5)),
+      const SizedBox(height: 16),
+      LayoutBuilder(builder: (context, c) {
+        final champs = [
+          _SettingField(label: 'TITRE DE LA PROFORMA', ctrl: _proforma, hint: 'Ex. DEVIS'),
+          _SettingField(label: 'TITRE DE LA FACTURE', ctrl: _facture),
+          _SettingField(label: 'TITRE DU BON DE LIVRAISON', ctrl: _bl),
+        ];
+        if (c.maxWidth < 680) {
+          return Column(children: [
+            for (final f in champs) Padding(padding: const EdgeInsets.only(bottom: 14), child: f),
+          ]);
+        }
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: champs[0]),
+          const SizedBox(width: 14),
+          Expanded(child: champs[1]),
+          const SizedBox(width: 14),
+          Expanded(child: champs[2]),
+        ]);
+      }),
+      const SizedBox(height: 16),
+      Text('PIED DE PAGE (coordonnées bancaires, NCC, mentions…)', style: AppTheme.label),
+      const SizedBox(height: 6),
+      champMultiligne(_pied, 3, indice: 'Vide = automatique : $auto'),
+      const SizedBox(height: 16),
+      Align(alignment: Alignment.centerRight, child: PrimaryBtn(label: 'Enregistrer', icon: Icons.save_outlined, onTap: () {
+        final state = context.read<AppState>();
+        final s = state.settings;
+        s.titreProforma = _proforma.text.trim().isEmpty ? kTitreProforma : _proforma.text.trim();
+        s.titreFacture = _facture.text.trim().isEmpty ? kTitreFacture : _facture.text.trim();
+        s.titreBl = _bl.text.trim().isEmpty ? kTitreBl : _bl.text.trim();
+        s.piedDePage = _pied.text.trim();
+        _proforma.text = s.titreProforma;
+        _facture.text = s.titreFacture;
+        _bl.text = s.titreBl;
+        state.updateSettings(s);
+        widget.onSaved();
+      })),
     ]));
   }
 }

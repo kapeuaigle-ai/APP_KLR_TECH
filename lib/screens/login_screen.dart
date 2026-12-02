@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../core/theme.dart';
+import '../core/version.dart';
 import '../core/app_state.dart';
-import '../widgets/klr_logo.dart';
+import '../widgets/logo_entreprise.dart';
 import '../widgets/responsive.dart';
 
 /// Page de connexion : porte d'entrée de l'application.
@@ -77,13 +78,17 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const KlrLogo(height: 96),
-                  const SizedBox(height: 18),
+                  LogoEntreprise(logo: context.watch<AppState>().settings.logo,
+                      nom: context.watch<AppState>().settings.nomAffiche, height: 80),
+                  const SizedBox(height: 14),
+                  Text(context.watch<AppState>().settings.nomAffiche, textAlign: TextAlign.center,
+                      style: GoogleFonts.dmSans(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.text1)),
+                  const SizedBox(height: 4),
                   Text(
-                    'GESTION',
+                    kNomLogiciel,
                     style: GoogleFonts.dmSans(
                       fontSize: 13, fontWeight: FontWeight.w600,
-                      color: AppColors.text2, letterSpacing: 4,
+                      color: AppColors.text2, letterSpacing: 1.5,
                     ),
                   ),
                   const SizedBox(height: 30),
@@ -196,7 +201,7 @@ class _LoginField extends StatelessWidget {
             borderSide: const BorderSide(color: AppColors.border)),
         focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(9),
-            borderSide: const BorderSide(color: AppColors.primary, width: 1.5)),
+            borderSide: BorderSide(color: AppColors.primary, width: 1.5)),
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
       ),
     );

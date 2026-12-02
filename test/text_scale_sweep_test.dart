@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:klr_tech_app/main.dart';
 import 'package:klr_tech_app/core/app_state.dart';
 import 'package:klr_tech_app/core/models.dart';
+import 'package:klr_tech_app/widgets/mobile_shell.dart';
 import 'support/test_fonts.dart';
 
 /// Balayage à l'échelle de texte système — 100 %, 150 %, 200 %.
@@ -29,14 +30,10 @@ void main() {
   const desktop = Size(1440, 900);
   const echelles = [1.0, 1.5, 2.0];
 
-  // Les neuf écrans atteignables des deux côtés du seuil téléphone/bureau.
+  // Les neuf écrans de l'application, balayés côté bureau.
   //
-  // Projets y figure désormais : il en était exclu tant qu'il était réservé
-  // au bureau (l'état était rabattu sur le tableau de bord avant même de
-  // construire l'écran). Le Kanban étant passé en lecture seule, l'écran est
-  // revenu sur téléphone sous forme de sections verticales — et doit donc
-  // tenir le balayage d'échelle des deux côtés, y compris à 200 %, où les
-  // barres d'avancement et les montants sont le plus à l'étroit.
+  // Projets y figure depuis que le Kanban est passé en lecture seule et que
+  // l'écran est revenu sur téléphone sous forme de sections verticales.
   const screens = <(NavScreen, String)>[
     (NavScreen.dashboard,  'Tableau de bord'),
     (NavScreen.documents,  'Documents'),
@@ -47,7 +44,15 @@ void main() {
     (NavScreen.activites,  'Activités'),
     (NavScreen.rapports,   'Rapports'),
     (NavScreen.parametres, 'Paramètres'),
+(NavScreen.assistant, 'Assistant'),
   ];
+
+  // Côté téléphone, le balayage se restreint aux écrans réellement
+  // atteignables. Tableau de bord, Activités et Rapports sont réservés au
+  // bureau : les pomper à 360 px ne testerait plus qu'une redirection vers
+  // Documents, donc trois fois le même écran sous un autre nom.
+  final screensPhone =
+      screens.where((e) => !isPhoneUnreachable(e.$1)).toList();
 
   Future<AppState> pumpApp(WidgetTester tester, {
     required Size size,
@@ -77,7 +82,7 @@ void main() {
     final pct = (echelle * 100).round();
 
     group('$pct % · téléphone (360×800)', () {
-      for (final (screen, label) in screens) {
+      for (final (screen, label) in screensPhone) {
         testWidgets(label, (tester) async {
           await pumpApp(tester, size: phone, echelle: echelle, screen: screen);
           expect(tester.takeException(), isNull);

@@ -114,7 +114,7 @@ class PeriodeSelector extends StatelessWidget {
         // sous le titre, en entier.
         if (isPhone(context)) ...[
           Row(children: [
-            const Icon(Icons.date_range_rounded, size: 16, color: AppColors.primary),
+            Icon(Icons.date_range_rounded, size: 16, color: AppColors.primary),
             const SizedBox(width: 8),
             Expanded(child: Text('Période du rapport', style: GoogleFonts.dmSans(
                 fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.text1))),
@@ -123,7 +123,7 @@ class PeriodeSelector extends StatelessWidget {
           Align(alignment: Alignment.centerLeft, child: _Intervalle(selection.intervalle)),
         ] else
           Row(children: [
-            const Icon(Icons.date_range_rounded, size: 16, color: AppColors.primary),
+            Icon(Icons.date_range_rounded, size: 16, color: AppColors.primary),
             const SizedBox(width: 8),
             Text('Période du rapport', style: GoogleFonts.dmSans(
                 fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.text1)),

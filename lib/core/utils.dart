@@ -92,7 +92,7 @@ class DocNumero {
   ///
   /// Si le numéro est absent ou inattendu (brouillon), on retombe sur un nom
   /// daté du jour portant le libellé du type.
-  static String fileName(String type, String numero, DateTime now) {
+  static String fileName(String type, String numero, DateTime now, {String prefixe = 'Document'}) {
     final parts = numero.split('-');
     if (parts.length >= 3) {
       final seq = parts[parts.length - 2];
@@ -107,7 +107,7 @@ class DocNumero {
     final d = '${now.day.toString().padLeft(2, '0')}'
               '${now.month.toString().padLeft(2, '0')}'
               '${now.year}';
-    return 'KLR-$label-$d.pdf';
+    return '$prefixe-$label-$d.pdf';
   }
 }
 
@@ -115,11 +115,14 @@ class Fmt {
   static final _nf = NumberFormat('#,##0', 'fr_FR');
 
   static String money(double n) {
+    // `round()` lève sur l'infini : on n'affiche rien plutôt que de planter
+    // tout l'écran sur une saisie aberrante.
+    if (!n.isFinite) return '— FCFA';
     if (n == 0) return '0 FCFA';
     return '${_nf.format(n.round())} FCFA';
   }
 
-  static String number(double n) => _nf.format(n.round());
+  static String number(double n) => n.isFinite ? _nf.format(n.round()) : '—';
 
   /// 'dd/MM/yyyy' — le format de date utilisé partout dans l'app.
   static String jour(DateTime d) =>
@@ -131,30 +134,44 @@ class NumberToWords {
     'DIX', 'ONZE', 'DOUZE', 'TREIZE', 'QUATORZE', 'QUINZE', 'SEIZE', 'DIX-SEPT', 'DIX-HUIT', 'DIX-NEUF'];
   static const _tens = ['', '', 'VINGT', 'TRENTE', 'QUARANTE', 'CINQUANTE', 'SOIXANTE', 'SOIXANTE', 'QUATRE-VINGT', 'QUATRE-VINGT'];
 
-  static String _h(int n) {
+  /// 0..99. [pluriel] : « quatre-vingts » ne prend son s qu'en fin de
+  /// nombre ou devant un nom (millions, milliards), jamais devant « mille ».
+  static String _h(int n, {bool pluriel = true}) {
     if (n < 20) return _units[n];
     final t = n ~/ 10, r = n % 10;
     if (t == 7) return r == 1 ? 'SOIXANTE-ET-ONZE' : 'SOIXANTE-${_units[10 + r]}';
-    if (t == 9) return r == 0 ? 'QUATRE-VINGT' : 'QUATRE-VINGT-${_units[10 + r]}';
+    // 90-99 se construisent comme 70-79, sur QUATRE-VINGT + 10..19. L'ancien
+    // cas `r == 0` rendait 90 par « QUATRE-VINGT » : une facture de 90 000
+    // FCFA était arrêtée à « QUATRE-VINGT MILLE ».
+    if (t == 9) return 'QUATRE-VINGT-${_units[10 + r]}';
+    if (t == 8 && r == 0) return pluriel ? 'QUATRE-VINGTS' : 'QUATRE-VINGT';
     final sep = r == 1 && t != 8 ? ' ET ' : r > 0 ? '-' : '';
     return '${_tens[t]}$sep${_units[r]}';
   }
 
-  static String _hundred(int n) {
-    if (n < 100) return _h(n);
+  /// 0..999. Même règle d'accord pour « cents » que pour « quatre-vingts ».
+  static String _hundred(int n, {bool pluriel = true}) {
+    if (n < 100) return _h(n, pluriel: pluriel);
     final c = n ~/ 100, r = n % 100;
     final prefix = c > 1 ? '${_units[c]} ' : '';
-    return r > 0 ? '${prefix}CENT ${_h(r)}' : '${prefix}CENT';
+    if (r > 0) return '${prefix}CENT ${_h(r, pluriel: pluriel)}';
+    return c > 1 && pluriel ? '${prefix}CENTS' : '${prefix}CENT';
   }
 
   static String convert(double amount) {
+    if (!amount.isFinite) return '';
     final n = amount.round();
     if (n == 0) return 'ZÉRO';
-    final M = n ~/ 1000000, rest = n % 1000000;
+    if (n < 0) return 'MOINS ${convert(-amount)}';
+    // Milliards : sans eux, 2 000 000 000 lisait `_units[20]` et faisait
+    // planter l'aperçu et le PDF ; dès 1 000 000 000 le texte était faux.
+    final g = n ~/ 1000000000, restG = n % 1000000000;
+    final mi = restG ~/ 1000000, rest = restG % 1000000;
     final m = rest ~/ 1000, r = rest % 1000;
     var s = '';
-    if (M > 0) s += '${M == 1 ? 'UN MILLION' : '${_hundred(M)} MILLIONS'} ';
-    if (m > 0) s += '${m == 1 ? 'MILLE' : '${_hundred(m)} MILLE'} ';
+    if (g > 0) s += '${g == 1 ? 'UN MILLIARD' : '${convert(g.toDouble())} MILLIARDS'} ';
+    if (mi > 0) s += '${mi == 1 ? 'UN MILLION' : '${_hundred(mi)} MILLIONS'} ';
+    if (m > 0) s += '${m == 1 ? 'MILLE' : '${_hundred(m, pluriel: false)} MILLE'} ';
     if (r > 0) s += _hundred(r);
     return s.trim();
   }

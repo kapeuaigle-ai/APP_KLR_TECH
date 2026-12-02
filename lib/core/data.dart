@@ -68,7 +68,7 @@ class SampleData {
   };
 
   static final List<Employee> employees = [
-    const Employee(id: 1, nom: 'Koffi Lambert', initiales: 'KL', role: 'Directeur Tech', dept: 'Direction', statut: 'actif', projets: 4, taches: 12, perf: 96, phone: '+225 07 09 71 45 57', email: 'kl@klrtech.ci', color: AppColors.primary),
+    Employee(id: 1, nom: 'Koffi Lambert', initiales: 'KL', role: 'Directeur Tech', dept: 'Direction', statut: 'actif', projets: 4, taches: 12, perf: 96, phone: '+225 07 09 71 45 57', email: 'kl@klrtech.ci', color: AppColors.primary),
     const Employee(id: 2, nom: 'Amine Benjelloun', initiales: 'AB', role: 'Développeur Senior', dept: 'Développement', statut: 'actif', projets: 3, taches: 18, perf: 88, phone: '+225 07 11 22 33 44', email: 'ab@klrtech.ci', color: AppColors.blue),
     const Employee(id: 3, nom: 'Sara El Mansouri', initiales: 'SM', role: 'Comptable', dept: 'Finance', statut: 'actif', projets: 2, taches: 9, perf: 91, phone: '+225 07 55 66 77 88', email: 'sm@klrtech.ci', color: AppColors.purple),
     const Employee(id: 4, nom: 'Moussa Diallo', initiales: 'MD', role: 'Chef de Projet', dept: 'Gestion', statut: 'actif', projets: 5, taches: 21, perf: 84, phone: '+225 05 01 02 03 04', email: 'md@klrtech.ci', color: AppColors.emerald),
@@ -83,7 +83,7 @@ class SampleData {
     const Department(nom: 'Finance', membres: 1, color: AppColors.purple, bg: AppColors.purpleBg, projets: 2, chef: 'Sara El Mansouri'),
     const Department(nom: 'Gestion', membres: 1, color: AppColors.emerald, bg: AppColors.greenBg, projets: 5, chef: 'Moussa Diallo'),
     const Department(nom: 'Commercial', membres: 1, color: AppColors.red, bg: AppColors.redBg, projets: 2, chef: 'Fatou Sy'),
-    const Department(nom: 'Direction', membres: 1, color: AppColors.primary, bg: AppColors.redBg, projets: 4, chef: 'Koffi Lambert'),
+    Department(nom: 'Direction', membres: 1, color: AppColors.primary, bg: AppColors.redBg, projets: 4, chef: 'Koffi Lambert'),
   ];
 
   static List<Engagement> get initialEngagementsSortants => [

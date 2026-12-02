@@ -11,5 +11,9 @@
 /// la version lue dans le pubspec.
 const kAppVersion = '1.0.0';
 
+/// Nom du logiciel (fenêtre, icône Android, à-propos). La marque de
+/// l'entreprise cliente, elle, vient de ses réglages.
+const kNomLogiciel = 'iGesPro';
+
 /// Auteur de l'application, affiché en pied des Paramètres.
 const kAppAuthor = 'Powered by Kapeu';

@@ -102,7 +102,7 @@ class _LineChartCard extends StatelessWidget {
       final d = DateTime(now.year, now.month - i);
       final key = Comptabilite.monthKeyFromDate(d);
       final row = Comptabilite.ligneMois(key, rows);
-      labels.add(Comptabilite.monthLabel(key).split(' ').first.substring(0, 3).toUpperCase());
+      labels.add(Comptabilite.monthAbrev(key).toUpperCase());
       values.add(row?.revenu ?? 0);
     }
 
@@ -146,7 +146,8 @@ class _LineChartCard extends StatelessWidget {
 class _DonutCard extends StatelessWidget {
   const _DonutCard();
 
-  static const _palette = [
+  // Getter : la couleur principale suit la palette de l'entreprise.
+  static List<Color> get _palette => [
     AppColors.primary, AppColors.slate, AppColors.orange,
     AppColors.blue, AppColors.teal, Color(0xFFD1D5DB),
   ];
@@ -297,7 +298,7 @@ class _TresorerieCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            const Icon(Icons.account_balance_wallet_outlined, size: 16, color: AppColors.primary),
+            Icon(Icons.account_balance_wallet_outlined, size: 16, color: AppColors.primary),
             const SizedBox(width: 8),
             Text('À encaisser', style: GoogleFonts.dmSans(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text1)),
           ]),
@@ -435,7 +436,7 @@ class _AlertsCard extends StatelessWidget {
                             child: Row(mainAxisSize: MainAxisSize.min, children: [
                               Text('VOIR DANS SUIVI', style: GoogleFonts.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primary)),
                               const SizedBox(width: 4),
-                              const Icon(Icons.chevron_right, size: 14, color: AppColors.primary),
+                              Icon(Icons.chevron_right, size: 14, color: AppColors.primary),
                             ]),
                           ),
                         ),

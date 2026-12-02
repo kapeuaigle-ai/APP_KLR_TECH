@@ -17,6 +17,38 @@ const double kPhoneBreakpoint = 700;
 bool isPhone(BuildContext context) =>
     MediaQuery.sizeOf(context).width < kPhoneBreakpoint;
 
+/// Plus petit côté en dessous duquel l'appareil est un **téléphone**, quelle
+/// que soit son orientation.
+///
+/// À ne pas confondre avec [kPhoneBreakpoint], qui répond à une tout autre
+/// question. Les deux sont nécessaires :
+///
+///   · [isPhone] — « ai-je la place ? » → gouverne la MISE EN PAGE (barre du
+///     bas ou barre latérale, cartes ou tableaux, marges). Se mesure sur la
+///     largeur courante, donc change quand on tourne l'appareil, et c'est
+///     voulu : en paysage un téléphone a bel et bien la place d'un tableau.
+///
+///   · [isCompactDevice] — « sur quoi suis-je ? » → gouverne le JEU DE
+///     FONCTIONS (quels écrans et quels onglets existent). Se mesure sur le
+///     plus petit côté, qui ne change pas avec l'orientation : un téléphone
+///     tourné reste un téléphone.
+///
+/// Sans cette seconde mesure, un Pixel 7 en paysage (914 px de large)
+/// repassait en disposition bureau et retrouvait le tableau de bord, les
+/// Activités, les Rapports et les onglets Comptabilité et Données — pourtant
+/// retirés de la version mobile.
+///
+/// Le seuil est à 600 et non à [kPhoneBreakpoint] : le plus petit côté d'un
+/// téléphone dépasse rarement 480 px, tandis qu'une fenêtre de bureau sur un
+/// écran 1280x720 tombe déjà sous 700 px de haut — à 700, un poste de travail
+/// tout à fait ordinaire aurait été pris pour un téléphone.
+const double kCompactDeviceBreakpoint = 600;
+
+/// Vrai sur un appareil de la taille d'un téléphone, portrait ou paysage.
+/// Voir [kCompactDeviceBreakpoint] pour la différence avec [isPhone].
+bool isCompactDevice(BuildContext context) =>
+    MediaQuery.sizeOf(context).shortestSide < kCompactDeviceBreakpoint;
+
 /// Marge intérieure d'un écran. Le bureau respire, le téléphone récupère
 /// les 24 px de large que coûtait le padding de bureau.
 EdgeInsets pagePadding(BuildContext context) => isPhone(context)

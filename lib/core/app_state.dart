@@ -8,6 +8,9 @@ import 'utils.dart';
 import 'persistence.dart';
 import 'migration.dart';
 import 'avancement.dart';
+import 'appareil.dart';
+import 'profil.dart';
+import 'sauvegarde_auto.dart';
 
 /// Issue d'une demande de suppression de document (voir
 /// `AppState.supprimerDocument`). L'UI a besoin de savoir POURQUOI un refus,
@@ -70,6 +73,25 @@ class AppState extends ChangeNotifier {
   /// La version trouvée dans le fichier refusé, pour le message affiché.
   dynamic versionSauvegardeRefusee;
 
+  /// Vrai si la sauvegarde existait mais n'a pas pu être lue (JSON tronqué,
+  /// structure inattendue). Comme pour [sauvegardeRefusee], l'application
+  /// repart sur ses données d'exemple — et le dit.
+  bool sauvegardeIllisible = false;
+
+  /// Chemin de la copie intacte du fichier non chargé (voir
+  /// `Store.mettreDeCote`), `null` si elle n'a pas pu être faite.
+  String? copieSauvegardeMiseDeCote;
+
+  /// Vrai tant que le manager n'a pas pris connaissance de l'alerte.
+  bool get alerteSauvegarde =>
+      (sauvegardeRefusee || sauvegardeIllisible) && !_alerteSauvegardeVue;
+  bool _alerteSauvegardeVue = false;
+
+  void ignorerAlerteSauvegarde() {
+    _alerteSauvegardeVue = true;
+    notifyListeners();
+  }
+
   /// Vrai si la dernière écriture programmée par `_persist` a échoué (disque
   /// plein, verrou antivirus, droits refusés — défaut 1, revue finitions).
   ///
@@ -85,9 +107,221 @@ class AppState extends ChangeNotifier {
   bool get derniereEcritureEnEchec => _derniereEcritureEnEchec;
   bool _derniereEcritureEnEchec = false;
 
-  AppState({Store? store}) : _store = store ?? const NoopStore() {
+  AppState({Store? store, AppareilStore? appareilStore, Sauvegardes? sauvegardes,
+      this.activationRequise = false, this.donneesDemo = true})
+      : _store = store ?? const NoopStore(),
+        _appareilStore = appareilStore ?? const NoopAppareilStore(),
+        _sauvegardes = sauvegardes {
     _seed();
   }
+
+  // ── Profil d'entreprise (personnalisation par l'administrateur) ──
+  /// Vrai dans l'application installée : sans profil signé valide (ou
+  /// avec une licence expirée), seul l'écran d'activation s'affiche. Faux
+  /// pour la version web de démonstration et les tests.
+  final bool activationRequise;
+  /// Premier lancement sans fichier de données : faux = l'entreprise part
+  /// d'un état vide, sans les données d'exemple.
+  final bool donneesDemo;
+
+  /// Profil signé en vigueur sur cet appareil, ou `null`.
+  ProfilSigne? profilSigne;
+  ProfilEntreprise? get profil => profilSigne?.profil;
+  /// Raison pour laquelle le profil enregistré a été refusé au démarrage.
+  String? profilErreur;
+
+  /// La personnalisation est fixée par l'administrateur : les champs
+  /// correspondants des Paramètres sont en lecture seule.
+  bool get profilGere => profil != null;
+
+  StatutLicence? get statutLicence => profil?.statut(DateTime.now());
+
+  /// L'application ne doit pas s'ouvrir : activation à faire ou licence expirée.
+  bool get accesBloque =>
+      activationRequise && (profil == null || statutLicence == StatutLicence.expiree);
+
+  /// Module inclus dans la licence. Sans profil (démonstration, tests) :
+  /// tout est inclus.
+  bool moduleActif(String module) => profil?.module(module) ?? true;
+
+  /// Module dont dépend un écran, ou `null` pour les écrans de base.
+  static String? moduleDeLEcran(NavScreen s) => switch (s) {
+        NavScreen.projets || NavScreen.gantt => 'projets',
+        NavScreen.assistant => 'assistant',
+        NavScreen.rapports => 'rapports',
+        _ => null,
+      };
+
+  bool ecranActif(NavScreen s) {
+    final m = moduleDeLEcran(s);
+    return m == null || moduleActif(m);
+  }
+
+  /// Importe un profil signé (contenu d'un `.klrprofil`). Retourne `null`
+  /// si tout s'est bien passé, sinon le message à afficher.
+  Future<String?> activerProfil(String brut) async {
+    final ProfilSigne nouveau;
+    try {
+      nouveau = await ProfilSigne.lire(brut);
+    } on ProfilInvalide catch (e) {
+      return e.message;
+    }
+    final actuel = profil;
+    if (actuel != null && actuel.id != nouveau.profil.id) {
+      return "Ce profil est celui d'une autre entreprise (${nouveau.profil.marque}) : "
+          'il ne peut pas remplacer celui de ${actuel.marque} sur cet appareil.';
+    }
+    if (actuel != null && nouveau.profil.emisLe.isBefore(actuel.emisLe)) {
+      return 'Ce profil est plus ancien que celui déjà installé : rien n\'a été changé.';
+    }
+    if (nouveau.profil.statut(DateTime.now()) == StatutLicence.expiree) {
+      return 'Ce profil a expiré : demandez un profil renouvelé à votre administrateur.';
+    }
+    profilSigne = nouveau;
+    profilErreur = null;
+    if (!majReglagesAppareil(appareil.copie()..profil = brut)) {
+      return "Le profil est valide mais n'a pas pu être enregistré sur le disque.";
+    }
+    // L'identité du profil ne sert que de point de départ, sur un poste
+    // vierge : ensuite c'est le manager qui la tient à jour (Paramètres), et
+    // un renouvellement ne touche plus qu'aux modules, à la licence et à l'IA.
+    if (actuel == null && !aDesDonnees) _appliquerIdentite(nouveau.profil);
+    _imposerIa();
+    _logActivity('donnees', actuel == null ? 'Licence installée' : 'Licence mise à jour',
+        '${nouveau.profil.marque} — émise le ${Fmt.jour(nouveau.profil.emisLe.toLocal())}',
+        AppColors.primary);
+    if (!ecranActif(_screen)) _screen = NavScreen.dashboard;
+    _emit();
+    return null;
+  }
+
+  /// Le poste contient déjà des données de travail.
+  bool get aDesDonnees =>
+      clients.isNotEmpty || documents.values.any((l) => l.isNotEmpty) || engagements.isNotEmpty;
+
+  /// Recopie l'identité de départ du profil (champs renseignés seulement).
+  void _appliquerIdentite(ProfilEntreprise p) {
+    void si(String v, void Function(String) f) {
+      if (v.trim().isNotEmpty) f(v);
+    }
+    final s = settings;
+    s.marque = p.marque;
+    si(p.raisonSociale, (v) => s.company = v);
+    if (s.company.trim().isEmpty) s.company = p.marque;
+    si(p.logo, (v) => s.logo = v);
+    si(p.adresse, (v) => s.address = v);
+    si(p.bp, (v) => s.bp = v);
+    si(p.rccm, (v) => s.rccm = v);
+    si(p.regime, (v) => s.regime = v);
+    si(p.tel, (v) => s.tel = v);
+    si(p.email, (v) => s.email = v);
+    si(p.prefixe, (v) => s.prefix = v);
+    si(p.numeroDepart, (v) => s.startNum = v);
+    si(p.conditions, (v) => s.conditions = v);
+    si(p.garantie, (v) => s.warranty = v);
+    if (p.couleur != null) s.couleur = p.couleur!;
+    if (p.couleurMenu != null) s.couleurMenu = p.couleurMenu!;
+  }
+
+  /// IA réglée par l'administrateur : appliquée en mémoire à chaque
+  /// démarrage. Sans réglage dans le profil, l'IA reste indisponible tant
+  /// que l'administrateur ne l'a pas configurée (voir [iaParAdministrateur]).
+  void _imposerIa() {
+    final ia = profil?.ia;
+    if (ia == null) return;
+    appareil
+      ..iaAdresse = ia.adresse
+      ..iaCle = ia.cle
+      ..iaModele = ia.modele
+      ..iaImageSepare = ia.imageSeparee
+      ..iaImageAdresse = ia.imageAdresse
+      ..iaImageCle = ia.imageCle
+      ..iaImageModele = ia.imageModele;
+  }
+
+  /// Un profil est installé : l'IA se règle chez l'administrateur, jamais
+  /// sur le poste (c'est la clé du client, mais c'est lui qui la configure).
+  bool get iaParAdministrateur => profil != null;
+
+  /// L'IA peut servir : réglée (par l'administrateur si un profil est
+  /// installé) et autorisée par le manager.
+  bool get iaPrete => appareil.iaPrete && (profil == null || profil!.ia != null);
+
+  // ── Palette de l'entreprise ──
+  /// Change quand la palette change : la racine de l'application se
+  /// reconstruit alors entièrement (les couleurs ne sont pas `const`).
+  int paletteVersion = 0;
+
+  @override
+  void notifyListeners() {
+    if (AppColors.appliquerPalette(settings.couleur, settings.couleurMenu)) paletteVersion++;
+    super.notifyListeners();
+  }
+
+  // ── Réglages propres à cet appareil (clé IA, dossier de sauvegarde) ──
+  final AppareilStore _appareilStore;
+  /// Jamais dans `toJson` : ni dans le fichier de données, ni dans les
+  /// sauvegardes, ni dans un transfert vers un autre appareil.
+  ReglagesAppareil appareil = ReglagesAppareil();
+
+  /// Enregistre les réglages de l'appareil. Retourne false si le fichier
+  /// n'a pas pu être écrit.
+  bool majReglagesAppareil(ReglagesAppareil r) {
+    appareil = r;
+    _sauvegardes?.dossierSecondaire = r.dossierSauvegarde;
+    var ok = true;
+    try {
+      _appareilStore.write(jsonEncode(r.toJson()));
+    } catch (_) {
+      ok = false;
+    }
+    notifyListeners();
+    return ok;
+  }
+
+  // ── Sauvegardes quotidiennes ───────────────────────────
+  final Sauvegardes? _sauvegardes;
+  Sauvegardes? get sauvegardes => _sauvegardes;
+
+  /// Écrit tout de suite la sauvegarde du jour (bouton « Sauvegarder
+  /// maintenant »). Lève en cas d'échec du dossier principal.
+  void sauvegarderMaintenant() {
+    _sauvegardes?.maintenant(jsonEncode(toJson()), DateTime.now());
+    notifyListeners();
+  }
+
+  /// Remplace TOUTES les données par [brut] (sauvegarde restaurée, ou
+  /// données reçues d'un autre appareil). L'état courant est d'abord mis de
+  /// côté ; si [brut] ne se charge pas, il est rétabli tel quel et rien
+  /// n'est écrit. Retourne false dans ce cas.
+  bool restaurer(String brut, {required String origine}) {
+    final avant = jsonEncode(toJson());
+    try {
+      loadFromJson(jsonDecode(brut) as Map<String, dynamic>);
+    } catch (_) {
+      _restoring = false;
+      loadFromJson(jsonDecode(avant) as Map<String, dynamic>);
+      notifyListeners();
+      return false;
+    }
+    _store.mettreDeCote(avant, 'avant-restauration').catchError((_) => null);
+    _logActivity('donnees', 'Données remplacées', origine, AppColors.orange);
+    verifierCloture();
+    _emit();
+    return true;
+  }
+
+  /// Résumé affiché avant un transfert, pour comparer les deux appareils.
+  Map<String, dynamic> resumeDonnees() => {
+        'entreprise': settings.company,
+        'clients': clients.length,
+        'documents': documents.values.fold<int>(0, (s, l) => s + l.length),
+        'engagements': engagements.length,
+        'projets': projets.length,
+        'derniereActivite': activities.isEmpty
+            ? ''
+            : '${activities.first.titre} (${activities.first.time})',
+      };
 
   /// État de départ (premier lancement) : données d'exemple, fil d'activité
   /// vide. Réutilisé tel quel par la réinitialisation.
@@ -111,6 +345,7 @@ class AppState extends ChangeNotifier {
       tel: '0708714557',
       email: 'klr.tech8@gmail.com',
       prefix: 'KLR',
+      marque: 'KLR TECH',
       startNum: '01',
       conditions: '100% à la livraison\nDisponibilité immédiate\nGarantie 1 an',
     );
@@ -132,7 +367,24 @@ class AppState extends ChangeNotifier {
   /// Charge la sauvegarde si elle existe, puis rattrape les clôtures des mois
   /// écoulés depuis la dernière ouverture. À appeler une fois au démarrage.
   Future<void> init() async {
+    appareil = lireReglagesAppareil(await _appareilStore.read());
+    _sauvegardes?.dossierSecondaire = appareil.dossierSauvegarde;
+    // Profil vérifié AVANT les données : `loadFromJson` l'impose aux
+    // réglages chargés.
+    if (appareil.profil.isNotEmpty) {
+      try {
+        profilSigne = await ProfilSigne.lire(appareil.profil);
+      } on ProfilInvalide catch (e) {
+        profilErreur = e.message;
+      }
+    }
     final raw = await _store.read();
+    if (raw == null && !donneesDemo) {
+      // Premier lancement chez une entreprise : rien de l'exemple, pas même
+      // l'identité de démonstration.
+      _etatVierge();
+    }
+    _imposerIa();
     if (raw != null) {
       try {
         loadFromJson(jsonDecode(raw) as Map<String, dynamic>);
@@ -143,8 +395,28 @@ class AppState extends ChangeNotifier {
         // de continuer en silence sur des données de démonstration.
         sauvegardeRefusee = true;
         versionSauvegardeRefusee = e.versionTrouvee;
+        copieSauvegardeMiseDeCote =
+            await _store.mettreDeCote(raw, 'version-${e.versionTrouvee}');
       } catch (_) {
-        // Sauvegarde illisible : on garde le seed déjà en place.
+        // Sauvegarde illisible. Deux pièges à désamorcer :
+        //  · `loadFromJson` a pu s'interrompre en plein chargement, avec
+        //    `_restoring` resté à vrai — toute la session se serait alors
+        //    déroulée SANS AUCUNE écriture, en silence — et un état à moitié
+        //    rempli. On repart d'un état de démarrage cohérent.
+        //  · la première écriture va remplacer le fichier : il est d'abord
+        //    mis de côté intact, pour qu'il reste récupérable.
+        //  · chez une entreprise, ce départ est un poste VIERGE (avec
+        //    l'identité de son profil), jamais les données ni l'identité de
+        //    démonstration, qui se seraient mêlées à son travail.
+        _restoring = false;
+        if (donneesDemo) {
+          _seed();
+        } else {
+          _etatVierge();
+        }
+        _imposerIa();
+        sauvegardeIllisible = true;
+        copieSauvegardeMiseDeCote = await _store.mettreDeCote(raw, 'illisible');
       }
     }
     verifierCloture();
@@ -209,6 +481,16 @@ class AppState extends ChangeNotifier {
   /// garantie, signature, accès) : ils relèvent de la configuration, pas des
   /// données. Le manager repart d'une application vierge sans avoir à tout
   /// reparamétrer ni à retrouver son mot de passe.
+  /// Poste d'entreprise sans données : réglages vierges, complétés par
+  /// l'identité de départ du profil s'il est déjà installé.
+  void _etatVierge() {
+    _clearData();
+    settings = AppSettings.vierge();
+    final p = profil;
+    if (p != null) _appliquerIdentite(p);
+    _seedNextId();
+  }
+
   void _clearData() {
     clients = [];
     documents = {'proforma': [], 'facture': [], 'bl': []};
@@ -402,6 +684,12 @@ class AppState extends ChangeNotifier {
     final data = jsonEncode(toJson());
     try {
       _store.write(data);
+      // Première écriture réussie de la journée : sauvegarde quotidienne.
+      // Son échec (clé USB débranchée) ne remet pas en cause l'écriture
+      // principale — il est signalé dans Paramètres → Données.
+      try {
+        _sauvegardes?.quotidienne(data, DateTime.now());
+      } catch (_) {}
       if (_derniereEcritureEnEchec) {
         _derniereEcritureEnEchec = false;
         notifyListeners();
@@ -441,6 +729,8 @@ class AppState extends ChangeNotifier {
 
   // Navigation et bascules d'UI : état volatil, pas de persistance.
   void navigate(NavScreen s) {
+    // Module absent de la licence : l'écran reste fermé, même par un lien.
+    if (!ecranActif(s)) return;
     _screen = s;
     _creating = false;
     verifierCloture();
@@ -450,7 +740,10 @@ class AppState extends ChangeNotifier {
   void setDocType(String t) { _docType = t; notifyListeners(); }
   void setCreating(bool v) {
     _creating = v;
-    if (!v) _editingProforma = null; // sortie de l'écran : on quitte l'édition
+    if (!v) {
+      _editingProforma = null; // sortie de l'écran : on quitte l'édition
+      _modeleProforma = null;
+    }
     notifyListeners();
   }
 
@@ -471,9 +764,53 @@ class AppState extends ChangeNotifier {
   /// seule — voir aussi `saveOrUpdateProforma`.
   void startEditProforma(DocumentItem doc) {
     if (doc.statut == 'validee') return;
+    _modeleProforma = null;
     _editingProforma = doc;
     _creating = true;
     notifyListeners();
+  }
+
+  /// Brouillon de NOUVELLE proforma prérempli (duplication d'une proforma,
+  /// ou proposition de l'IA). Rien n'est enregistré tant que le manager n'a
+  /// pas enregistré, imprimé ou téléchargé : un nouveau numéro est attribué
+  /// à ce moment-là, comme pour toute création.
+  DocumentItem? _modeleProforma;
+  DocumentItem? get modeleProforma => _modeleProforma;
+
+  void ouvrirProformaDepuisModele(DocumentItem modele) {
+    _editingProforma = null;
+    _modeleProforma = modele;
+    _creating = true;
+    notifyListeners();
+  }
+
+  /// Recherche à appliquer à l'ouverture de la liste des documents (résultat
+  /// de la recherche globale). Lue une seule fois par l'écran.
+  String? _rechercheDocuments;
+  String? prendreRechercheDocuments() {
+    final r = _rechercheDocuments;
+    _rechercheDocuments = null;
+    return r;
+  }
+
+  /// Onglet de Paramètres à ouvrir (ex. « IA » depuis une invitation à
+  /// configurer l'IA). Lu une seule fois par l'écran.
+  String? _ongletParametres;
+  String? prendreOngletParametres() {
+    final o = _ongletParametres;
+    _ongletParametres = null;
+    return o;
+  }
+
+  void ouvrirParametres(String onglet) {
+    _ongletParametres = onglet;
+    navigate(NavScreen.parametres);
+  }
+
+  void ouvrirDocuments(String type, String recherche) {
+    _docType = type;
+    _rechercheDocuments = recherche;
+    navigate(NavScreen.documents);
   }
 
   // ── Activités ──────────────────────────────────────────
@@ -500,6 +837,13 @@ class AppState extends ChangeNotifier {
     final idx = clients.indexWhere((x) => x.id == c.id);
     if (idx >= 0) {
       clients[idx] = c;
+      // Le nom dénormalisé des PROJETS suit le client : ce sont des fiches
+      // vivantes (Kanban, Gantt), pas des pièces émises. Les documents et
+      // les engagements gardent volontairement le nom sous lequel ils ont
+      // été établis — voir `deleteClient`.
+      for (final p in projets) {
+        if (p.clientId == c.id) p.client = c.name;
+      }
       _logActivity('client', 'Client modifié — ${c.name}', c.email, AppColors.blue);
       _emit();
     }
@@ -777,6 +1121,9 @@ class AppState extends ChangeNotifier {
   void ajouterJalon(int projetId, Jalon j) {
     final p = _projet(projetId);
     if (p == null) return;
+    // Même plancher que `modifierJalon` : un poids nul laisserait un projet
+    // à un seul jalon bloqué à 0 % même une fois ce jalon coché.
+    if (j.poids <= 0) j.poids = 1;
     p.jalons.add(j);
     _emit();
   }

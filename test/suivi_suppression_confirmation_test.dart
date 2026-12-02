@@ -11,8 +11,8 @@ import 'support/test_fonts.dart';
 // demander confirmation : « Gérer les règlements » (dans la boîte ouverte
 // depuis l'onglet Engagements), le menu « Supprimer » de l'onglet
 // Engagements, et les deux icônes « Supprimer » de la section « Dettes &
-// créances réglées » de l'onglet Comptabilité (tableau bureau et carte
-// téléphone). Ces quatre chemins doivent désormais confirmer, ne rien faire
+// créances réglées » de l'onglet Comptabilité (tableau large et carte
+// en fenêtre étroite). Ces quatre chemins doivent désormais confirmer, ne rien faire
 // à l'annulation, et supprimer effectivement à la confirmation.
 void main() {
   setUpAll(loadTestFonts);
@@ -22,8 +22,15 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
   }
 
-  void phone(WidgetTester tester) {
-    tester.view.physicalSize = const Size(360, 800);
+  /// Fenêtre de bureau ÉTROITE : 650 px de large.
+  ///
+  /// C'est là que vit désormais le rendu en cartes de Comptabilité. L'onglet
+  /// est réservé aux appareils non compacts (plus petit côté >= 600, donc pas
+  /// un téléphone), mais la mise en page suit la largeur : sous 700 px les
+  /// tableaux cèdent la place aux cartes. Un utilisateur Windows qui réduit
+  /// sa fenêtre tombe exactement ici.
+  void fenetreEtroite(WidgetTester tester) {
+    tester.view.physicalSize = const Size(650, 900);
     tester.view.devicePixelRatio = 1.0;
   }
 
@@ -220,9 +227,9 @@ void main() {
           reason: 'plus aucun mouvement de cet engagement sur le mois');
     });
 
-    testWidgets('carte téléphone : confirme, ne retire rien à l\'annulation, retire le règlement à la confirmation',
+    testWidgets('carte en fenêtre étroite : confirme, ne retire rien à l\'annulation, retire le règlement à la confirmation',
         (tester) async {
-      phone(tester);
+      fenetreEtroite(tester);
       addTearDown(tester.view.reset);
 
       final state = AppState()..viderDonnees();

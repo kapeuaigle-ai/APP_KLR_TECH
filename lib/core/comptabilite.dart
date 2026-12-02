@@ -107,6 +107,16 @@ class Comptabilite {
   static String monthKeyFromDate(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}';
 
+  static const _moisAbrev = [
+    '', 'Janv', 'Févr', 'Mars', 'Avr', 'Mai', 'Juin',
+    'Juil', 'Août', 'Sept', 'Oct', 'Nov', 'Déc',
+  ];
+
+  /// Abréviation du mois pour les axes de graphique. Couper le nom complet
+  /// à trois lettres donnait « Jui » pour juin ET juillet.
+  static String monthAbrev(String monthKey) =>
+      _moisAbrev[int.parse(monthKey.split('-')[1])];
+
   static String monthLabel(String monthKey) {
     final p = monthKey.split('-');
     return '${_moisFr[int.parse(p[1])]} ${p[0]}';
@@ -241,15 +251,26 @@ class Comptabilite {
     final depenses = mouvements.where((m) => !m.entree).fold(0.0, (s, m) => s + m.montant);
     final benefice = revenu - depenses;
 
-    // Détail mensuel : on réutilise le bilan global, restreint aux mois de la
-    // période, pour rester cohérent avec l'onglet Comptabilité.
-    final tousMois = bilanMensuel(engagements, const {}, const {});
-    final mois = tousMois.where((r) {
-      final p = r.monthKey.split('-');
-      final debutMois = DateTime(int.parse(p[0]), int.parse(p[1]));
-      final finMois = DateTime(int.parse(p[0]), int.parse(p[1]) + 1, 0);
-      return !finMois.isBefore(DateTime(debut.year, debut.month, debut.day)) &&
-             !debutMois.isAfter(DateTime(fin.year, fin.month, fin.day));
+    // Détail mensuel construit sur les SEULS mouvements de la période. Le
+    // bilan global restreint aux mois touchés comptait les mois ENTIERS :
+    // sur une période du 10 au 20 mars, la dîme et les barres portaient sur
+    // tout mars, et la dîme pouvait être positive alors que le bénéfice
+    // affiché était nul. Pour une période qui couvre des mois entiers, le
+    // résultat est identique à la ligne correspondante de `bilanMensuel`.
+    final revM = <String, double>{};
+    final depM = <String, double>{};
+    for (final m in mouvements) {
+      final k = monthKeyFromDate(m.date);
+      final cible = m.entree ? revM : depM;
+      cible[k] = (cible[k] ?? 0) + m.montant;
+    }
+    final mois = (<String>{...revM.keys, ...depM.keys}.toList()..sort()).map((k) {
+      final r = revM[k] ?? 0, d = depM[k] ?? 0, b = r - d;
+      return MonthlyRow(
+        monthKey: k, label: monthLabel(k), revenu: r, depenses: d,
+        benefice: b, dime: b > 0 ? b * 0.10 : 0.0,
+        dimePaid: false, dimeDate: null,
+      );
     }).toList();
 
     final creancesEnCours = engagements

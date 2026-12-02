@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/services.dart' show rootBundle;
+import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -20,7 +20,10 @@ import 'utils.dart';
 // ─────────────────────────────────────────────────────────
 class PdfGenerator {
   // Couleurs identiques à AppColors
-  static const _red    = PdfColor.fromInt(0xFFC62828);
+  /// Couleur principale de l'entreprise (palette), fixée à chaque génération.
+  static PdfColor _red = const PdfColor.fromInt(kCouleurParDefaut);
+  /// Réglages du document en cours (titres des documents).
+  static AppSettings? _reglages;
   static const _grey1  = PdfColor.fromInt(0xFF1A1D2E);
   static const _grey2  = PdfColor.fromInt(0xFF6B7280);
   static const _grey3  = PdfColor.fromInt(0xFF9CA3AF);
@@ -54,11 +57,8 @@ class PdfGenerator {
     font: font, fontSize: sz, color: color ?? _grey1, letterSpacing: spacing,
   );
 
-  static String _typeLabel(String type) {
-    if (type == 'proforma') return 'FACTURE PROFORMA';
-    if (type == 'facture')  return 'FACTURE';
-    return 'BON DE LIVRAISON';
-  }
+  static String _typeLabel(String type) =>
+      (_reglages ?? AppSettings.vierge()).titreDocument(type);
 
   // Repli si l'appelant ne fournit pas de numéro : premier document du jour de
   // ce type (`PREFIX-{L}01-JJMMAAAA`). En pratique les écrans passent toujours
@@ -73,41 +73,40 @@ class PdfGenerator {
     return '${n.day} ${m[n.month - 1]} ${n.year}';
   }
 
-  // ── Logo KLR ─────────────────────────────────────────
-  /// Logo officiel chargé depuis les assets, mémorisé pour ne le décoder
-  /// qu'une fois par session (il apparaît sur chaque page de chaque document).
+  // ── Logo de l'entreprise ─────────────────────────────
+  /// Logo du profil d'entreprise (`AppSettings.logo`), décodé une fois par
+  /// contenu : il apparaît sur chaque page de chaque document.
   static pw.ImageProvider? _logo;
-  static bool _logoTried = false;
+  static String _logoSource = '';
+  static String _initiales = '?';
 
-  static Future<pw.ImageProvider?> _loadLogo() async {
-    if (_logoTried) return _logo;
-    _logoTried = true;
+  static Future<void> _loadLogo(AppSettings s) async {
+    _reglages = s;
+    _red = PdfColor.fromInt(s.couleur);
+    final mots = s.nomAffiche.trim().split(RegExp(r'\s+')).where((m) => m.isNotEmpty).toList();
+    _initiales = mots.isEmpty ? '?' : mots.take(2).map((m) => m[0].toUpperCase()).join();
+    if (s.logo == _logoSource && (_logo != null || s.logo.isEmpty)) return;
+    _logoSource = s.logo;
+    _logo = null;
+    if (s.logo.isEmpty) return;
     try {
-      final data = await rootBundle.load('assets/logo/klr_mark.png');
-      _logo = pw.MemoryImage(data.buffer.asUint8List());
+      _logo = pw.MemoryImage(base64Decode(s.logo));
     } catch (_) {
-      _logo = null; // asset indisponible : on retombe sur le losange dessiné
+      _logo = null; // logo illisible : initiales
     }
-    return _logo;
   }
 
-  /// Marque affichée en tête de document : le vrai logo si disponible, sinon
-  /// le losange tracé (repli qui garantit un en-tête jamais vide).
-  static pw.Widget _mark(double size) =>
-      _logo != null ? pw.Image(_logo!, height: size, width: size) : _diamond(size: size);
-
-  static pw.Widget _diamond({double size = 22}) => pw.CustomPaint(
-    size: PdfPoint(size, size),
-    painter: (canvas, s) {
-      canvas.setFillColor(_red);
-      canvas.moveTo(s.x / 2, 0);
-      canvas.lineTo(s.x,     s.y / 2);
-      canvas.lineTo(s.x / 2, s.y);
-      canvas.lineTo(0,       s.y / 2);
-      canvas.closePath();
-      canvas.fillPath();
-    },
-  );
+  /// Marque en tête de document : le logo du profil, sinon les initiales de
+  /// l'entreprise dans un carré de la couleur des documents.
+  static pw.Widget _mark(double size) => _logo != null
+      ? pw.Image(_logo!, height: size, width: size)
+      : pw.Container(
+          width: size, height: size,
+          alignment: pw.Alignment.center,
+          decoration: pw.BoxDecoration(color: _red, borderRadius: pw.BorderRadius.circular(size * 0.22)),
+          child: pw.Text(_initiales, style: pw.TextStyle(
+              font: pw.Font.helveticaBold(), fontSize: size * 0.4, color: PdfColors.white)),
+        );
 
   // ── En-tête page 1 ───────────────────────────────────
   static pw.Widget _header(AppSettings s, String type, String numero, String dateStr,
@@ -117,7 +116,7 @@ class PdfGenerator {
         pw.Row(children: [
           _mark(26),
           pw.SizedBox(width: 8),
-          pw.Text('KLR TECH', style: _ts(14, font: bold, spacing: 0.5)),
+          pw.Text(s.nomAffiche, style: _ts(14, font: bold, spacing: 0.5)),
         ]),
         pw.Spacer(),
         pw.Text(_typeLabel(type), style: _ts(15, font: bold, spacing: 0.4)),
@@ -134,13 +133,13 @@ class PdfGenerator {
   }
 
   // ── Mini en-tête pages suivantes ──────────────────────
-  static pw.Widget _miniHeader(String type, String numero, int page, int total,
+  static pw.Widget _miniHeader(AppSettings s, String type, String numero, int page, int total,
       pw.Font bold, pw.Font reg) {
     return pw.Column(children: [
       pw.Row(children: [
         _mark(18),
         pw.SizedBox(width: 6),
-        pw.Text('KLR TECH', style: _ts(11, font: bold, spacing: 0.5)),
+        pw.Text(s.nomAffiche, style: _ts(11, font: bold, spacing: 0.5)),
         pw.Spacer(),
         pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
           pw.Text('Suite — ${_typeLabel(type)}', style: _ts(8, color: _grey2, font: bold)),
@@ -338,8 +337,8 @@ class PdfGenerator {
     String? numero,
     String? date,
   }) async {
+    await _loadLogo(settings);
     final doc = pw.Document(title: _typeLabel(type));
-    await _loadLogo();
 
     // Google Fonts → supporte tous les caractères Unicode (é, è, •, —, …)
     // Fallback sur Helvetica si pas d'accès réseau.
@@ -417,7 +416,7 @@ class PdfGenerator {
                     pw.SizedBox(height: 10),
                   ],
                 ] else ...[
-                  _miniHeader(type, docNumero, i + 1, total, bold, reg),
+                  _miniHeader(settings, type, docNumero, i + 1, total, bold, reg),
                 ],
 
                 // Tableau
@@ -487,10 +486,11 @@ class PdfGenerator {
     required List<int> bytes,
     required String type,
     required String numero,
+    String prefixe = 'Document',
   }) async {
     // Nom pré-rempli unique par document (compteur du jour repris du numéro) :
     // voir DocNumero.fileName. Aucun renommage manuel nécessaire.
-    final filename = DocNumero.fileName(type, numero, DateTime.now());
+    final filename = DocNumero.fileName(type, numero, DateTime.now(), prefixe: prefixe);
 
     // Web et mobile passent par la même sortie : le paquet printing.
     //
@@ -561,7 +561,7 @@ class PdfGenerator {
       bold = pw.Font.helveticaBold();
       reg  = pw.Font.helvetica();
     }
-    await _loadLogo();
+    await _loadLogo(settings);
 
     String jour(DateTime d) =>
         '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
@@ -657,7 +657,7 @@ class PdfGenerator {
               },
               children: [
                 pw.TableRow(
-                  decoration: const pw.BoxDecoration(color: _red),
+                  decoration: pw.BoxDecoration(color: _red),
                   children: [
                     cell('Mois', head: true),
                     cell('Encaissé', head: true, right: true),
@@ -692,7 +692,7 @@ class PdfGenerator {
               },
               children: [
                 pw.TableRow(
-                  decoration: const pw.BoxDecoration(color: _red),
+                  decoration: pw.BoxDecoration(color: _red),
                   children: [
                     cell('Catégorie', head: true),
                     cell('Montant', head: true, right: true),
@@ -725,7 +725,7 @@ class PdfGenerator {
             },
             children: [
               pw.TableRow(
-                decoration: const pw.BoxDecoration(color: _red),
+                decoration: pw.BoxDecoration(color: _red),
                 children: [
                   cell('Date', head: true),
                   cell('Libellé', head: true),
@@ -770,12 +770,12 @@ class PdfGenerator {
   }
 
   /// Enregistre un rapport PDF via la boîte de dialogue (ou Téléchargements).
-  static Future<String?> saveRapport(List<int> bytes) async {
+  static Future<String?> saveRapport(List<int> bytes, {String prefixe = ''}) async {
     final now = DateTime.now();
     final d = '${now.day.toString().padLeft(2,'0')}'
               '${now.month.toString().padLeft(2,'0')}'
               '${now.year}';
-    final filename = 'KLR-Rapport-$d.pdf';
+    final filename = '${prefixe.isEmpty ? '' : '$prefixe-'}Rapport-$d.pdf';
 
     // Même sortie que saveWithDialog sur web et mobile. Cette fonction n'avait
     // aucun garde : sur le web, `saveFile` levait puis `_saveToDownloads`
@@ -816,11 +816,13 @@ class PdfGenerator {
   }
 
   // ── Imprimer ──────────────────────────────────────────
-  static Future<void> printDoc(List<int> bytes) async {
+  /// Vrai si le document est parti à l'impression, faux si le manager a
+  /// annulé la boîte d'impression.
+  static Future<bool> printDoc(List<int> bytes) async {
     final data = Uint8List.fromList(bytes);
-    await Printing.layoutPdf(
+    return Printing.layoutPdf(
       onLayout: (_) async => data,
-      name: 'KLR Document',
+      name: 'Document',
     );
   }
 }

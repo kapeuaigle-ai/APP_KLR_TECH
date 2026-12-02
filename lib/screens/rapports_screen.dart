@@ -41,7 +41,7 @@ class _RapportsScreenState extends State<RapportsScreen> {
         settings: state.settings,
         rapport: _rapport(state),
       );
-      final path = await PdfGenerator.saveRapport(bytes);
+      final path = await PdfGenerator.saveRapport(bytes, prefixe: state.settings.prefix);
       if (mounted && path != null) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text('Rapport PDF enregistré :\n$path', style: const TextStyle(fontSize: 13)),
@@ -117,7 +117,8 @@ class _FinancierTab extends StatelessWidget {
   final RapportPeriode rapport;
   const _FinancierTab({required this.rapport});
 
-  static const _palette = [
+  // Getter : la couleur principale suit la palette de l'entreprise.
+  static List<Color> get _palette => [
     AppColors.primary, AppColors.slate, AppColors.orange,
     AppColors.blue, AppColors.teal, Color(0xFFD1D5DB),
   ];
@@ -184,7 +185,7 @@ class _FinancierTab extends StatelessWidget {
                 SizedBox(height: 180, child: BarLineChart(
                   barValues: rapport.mois.map((m) => m.revenu / 1000).toList(),
                   lineValues: rapport.mois.map((m) => m.benefice / 1000).toList(),
-                  labels: rapport.mois.map((m) => m.label.split(' ').first.substring(0, 3)).toList(),
+                  labels: rapport.mois.map((m) => Comptabilite.monthAbrev(m.monthKey)).toList(),
                 )),
                 const SizedBox(height: 8),
                 Row(children: [

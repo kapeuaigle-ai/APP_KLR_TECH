@@ -24,6 +24,15 @@ class MemoryStore implements Store {
   }
   @override
   Future<void> writeBackup(String d) async {}
+  /// Dernier contenu mis de côté par `AppState.init` (fichier non chargé).
+  String? misDeCote;
+  String? motifMiseDeCote;
+  @override
+  Future<String?> mettreDeCote(String d, String motif) async {
+    misDeCote = d;
+    motifMiseDeCote = motif;
+    return 'copie-$motif.json';
+  }
 }
 
 void main() {

@@ -16,6 +16,12 @@ import 'support/test_fonts.dart';
 ///
 /// F6 (Lot F) : l'exemple de numérotation ne se mettait pas à jour pendant
 /// la frappe, faute de rien qui déclenche une reconstruction.
+/// Date du jour sur 8 chiffres, comme l'exemple affiché (et `DocNumero.next`).
+String get _jour {
+  final n = DateTime.now();
+  return '${n.day.toString().padLeft(2, '0')}${n.month.toString().padLeft(2, '0')}${n.year}';
+}
+
 void main() {
   setUpAll(loadTestFonts);
 
@@ -91,15 +97,15 @@ void main() {
       await tester.pumpAndSettle();
 
       // Valeur d'ouverture, dérivée des réglages par défaut (préfixe KLR).
-      expect(find.textContaining('KLR-P01-010126'), findsOneWidget);
+      expect(find.textContaining('KLR-P01-$_jour'), findsOneWidget);
 
       // Le champ PRÉFIXE est le premier de l'onglet Facturation.
       await tester.enterText(find.byType(TextField).first, 'ACME');
       await tester.pump();
 
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('ACME-P01-010126'), findsOneWidget);
-      expect(find.textContaining('KLR-P01-010126'), findsNothing);
+      expect(find.textContaining('ACME-P01-$_jour'), findsOneWidget);
+      expect(find.textContaining('KLR-P01-$_jour'), findsNothing);
     });
   });
 }

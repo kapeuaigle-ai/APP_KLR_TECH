@@ -29,8 +29,15 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
   }
 
-  void phone(WidgetTester tester) {
-    tester.view.physicalSize = const Size(360, 800);
+  /// Fenêtre de bureau ÉTROITE : 650 px de large.
+  ///
+  /// C'est là que vit désormais le rendu en cartes de Comptabilité. L'onglet
+  /// est réservé aux appareils non compacts (plus petit côté >= 600, donc pas
+  /// un téléphone), mais la mise en page suit la largeur : sous 700 px les
+  /// tableaux cèdent la place aux cartes. Un utilisateur Windows qui réduit
+  /// sa fenêtre tombe exactement ici.
+  void fenetreEtroite(WidgetTester tester) {
+    tester.view.physicalSize = const Size(650, 900);
     tester.view.devicePixelRatio = 1.0;
   }
 
@@ -106,9 +113,9 @@ void main() {
       expect(state.engagements.first.solde, isTrue);
     });
 
-    testWidgets('l\'interrupteur Encaissée est désactivé et un tap ne change rien (carte téléphone)',
+    testWidgets('l\'interrupteur Encaissée est désactivé et un tap ne change rien (carte, fenêtre étroite)',
         (tester) async {
-      phone(tester);
+      fenetreEtroite(tester);
       addTearDown(tester.view.reset);
       final state = etatFacturePasseeEncaissee();
 
@@ -161,9 +168,9 @@ void main() {
       expect(state.engagements, hasLength(1));
     });
 
-    testWidgets('le bouton Supprimer de « Règlements du mois » est désactivé (carte téléphone)',
+    testWidgets('le bouton Supprimer de « Règlements du mois » est désactivé (carte, fenêtre étroite)',
         (tester) async {
-      phone(tester);
+      fenetreEtroite(tester);
       addTearDown(tester.view.reset);
       final state = etatDettePasseeReglee();
 

@@ -88,11 +88,12 @@ class _DonutPainter extends CustomPainter {
 class LineAreaChart extends StatefulWidget {
   final List<double> values;
   final List<String> labels;
-  final Color color;
+  /// `null` = couleur principale de la palette.
+  final Color? color;
   final String Function(double)? tooltipFormatter;
   const LineAreaChart({
     super.key, required this.values, this.labels = const [],
-    this.color = AppColors.primary, this.tooltipFormatter,
+    this.color, this.tooltipFormatter,
   });
 
   @override
@@ -119,7 +120,7 @@ class _LineAreaChartState extends State<LineAreaChart> {
           onTapDown: (d) => setState(() => _hoverIndex = _nearestIndex(d.localPosition.dx, constraints.maxWidth)),
           child: CustomPaint(
             painter: _LineAreaPainter(
-              widget.values, widget.color,
+              widget.values, widget.color ?? AppColors.primary,
               hoverIndex: _hoverIndex,
               labels: widget.labels,
               tooltipFormatter: widget.tooltipFormatter,

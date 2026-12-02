@@ -2,8 +2,25 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class AppColors {
-  static const sidebar = Color(0xFF181D2C);
-  static const primary = Color(0xFFC62828);
+  /// Palette d'origine ; l'entreprise choisit la sienne dans Paramètres →
+  /// Apparence (voir [appliquerPalette]).
+  static const primaireParDefaut = Color(0xFFC62828);
+  static const menuParDefaut = Color(0xFF181D2C);
+
+  /// Couleur principale et fond du menu : modifiables à l'exécution, donc
+  /// jamais `const`.
+  static Color sidebar = menuParDefaut;
+  static Color primary = primaireParDefaut;
+
+  /// Retourne vrai si la palette a changé (l'application doit alors être
+  /// reconstruite entièrement : voir `KlrTechApp`).
+  static bool appliquerPalette(int primaire, int menu) {
+    final p = Color(primaire), m = Color(menu);
+    if (p == primary && m == sidebar) return false;
+    primary = p;
+    sidebar = m;
+    return true;
+  }
   static const bg = Color(0xFFF4F5F9);
   static const surface = Color(0xFFFFFFFF);
   static const border = Color(0xFFE5E7EF);

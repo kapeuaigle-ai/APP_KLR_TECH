@@ -25,6 +25,8 @@ class _FlakyStore implements Store {
   }
   @override
   Future<void> writeBackup(String d) async {}
+  @override
+  Future<String?> mettreDeCote(String d, String motif) async => null;
 }
 
 Client _client(int id) => Client(id: id, initials: 'ZZ',

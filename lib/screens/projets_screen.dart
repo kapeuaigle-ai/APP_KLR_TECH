@@ -6,8 +6,10 @@ import '../core/theme.dart';
 import '../core/models.dart';
 import '../core/app_state.dart';
 import '../core/avancement.dart';
+import '../core/ia/assistant_ia.dart' show ProjetPropose;
 import '../core/utils.dart';
 import '../widgets/common.dart';
+import '../widgets/ia_widgets.dart';
 import '../widgets/responsive.dart';
 
 /// Kanban des projets, en lecture seule.
@@ -81,8 +83,11 @@ class _ProjetsScreenState extends State<ProjetsScreen> {
               ),
               SecondaryBtn(label: 'Gantt', icon: Icons.bar_chart_rounded,
                   onTap: () => context.read<AppState>().navigate(NavScreen.gantt)),
+              if (state.moduleActif('assistant'))
+                SecondaryBtn(label: "Projet par l'IA", icon: Icons.auto_awesome,
+                    onTap: () => ouvrirCreationIa(context, CibleIa.projet)),
               PrimaryBtn(label: 'Nouveau projet', icon: Icons.add,
-                  onTap: () => _ouvrirFormulaireProjet(context, state)),
+                  onTap: () => ouvrirFormulaireProjet(context, state)),
             ],
           ),
           const SizedBox(height: 24),
@@ -372,7 +377,7 @@ class _ProjetCard extends StatelessWidget {
                   case 'reporter':
                     _reporterEcheance(context, state, projet);
                   case 'modifier':
-                    _ouvrirFormulaireProjet(context, state, existing: projet);
+                    ouvrirFormulaireProjet(context, state, existing: projet);
                   case 'annuler':
                     state.annulerProjet(projet.id);
                   case 'reactiver':
@@ -486,7 +491,7 @@ InputDecoration _deco(BuildContext context, String hint) => InputDecoration(
   filled: true, fillColor: AppColors.bg,
   border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
   enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
-  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.primary)),
+  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: AppColors.primary)),
   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
   isDense: true,
 );
@@ -542,20 +547,34 @@ Widget _champDate(BuildContext context, String label, DateTime valeur, ValueChan
 // ─────────────────────────────────────────────────────────
 //  Boîte « Nouveau projet » / édition des champs de base
 // ─────────────────────────────────────────────────────────
-Future<void> _ouvrirFormulaireProjet(BuildContext context, AppState state, {Projet? existing}) async {
-  final nomCtrl = TextEditingController(text: existing?.nom ?? '');
-  final typeCtrl = TextEditingController(text: existing?.type ?? '');
-  int? clientId = existing?.clientId;
-  String client = existing?.client ?? '';
+/// Boîte de création (ou, avec [existing], d'édition) d'un projet.
+/// [brouillon] : proposition de l'IA, qui préremplit une CRÉATION — rien
+/// n'est enregistré avant « Créer ». Renvoie le projet créé, sinon `null`.
+Future<Projet?> ouvrirFormulaireProjet(BuildContext context, AppState state,
+    {Projet? existing, ProjetPropose? brouillon}) async {
+  final b = existing == null ? brouillon : null;
+  final nomCtrl = TextEditingController(text: existing?.nom ?? b?.nom ?? '');
+  final typeCtrl = TextEditingController(text: existing?.type ?? b?.type ?? '');
+  // Un client proposé qui n'existe plus (supprimé entre-temps) retombe sur
+  // « Projet interne » plutôt que sur une valeur absente du menu.
+  final clientPropose = b?.clientId != null && state.clients.any((c) => c.id == b!.clientId);
+  int? clientId = existing?.clientId ?? (clientPropose ? b!.clientId : null);
+  String client = existing?.client ?? (clientPropose ? b!.client : '');
   // Quantités livrées est de loin le cas le plus courant du métier : c'est
   // le défaut d'un nouveau projet. Sur une édition, le mode déjà enregistré.
-  ModeAvancement mode = existing?.mode ?? ModeAvancement.quantites;
+  ModeAvancement mode = existing?.mode ?? b?.mode ?? ModeAvancement.quantites;
+  // Jalons proposés par l'IA, retirables avant la création. Une édition
+  // garde les siens, gérés depuis la fiche projet.
+  final jalons = <Jalon>[...?b?.jalons];
+  Projet? cree;
   // Capturé une fois, avant toute modification locale : c'est ce qui permet
   // de savoir si LE MANAGER a changé le mode pendant cette édition, pas
   // seulement de comparer deux variables qui bougent ensemble.
   final ancienMode = existing?.mode;
-  DateTime debut = existing?.debut ?? DateTime.now();
-  DateTime finPrevue = existing?.finPrevue ?? DateTime.now().add(const Duration(days: 30));
+  // Dates sans heure, comme celles que rend le sélecteur.
+  final aujourdhui = DateUtils.dateOnly(DateTime.now());
+  DateTime debut = existing?.debut ?? b?.debut ?? aujourdhui;
+  DateTime finPrevue = existing?.finPrevue ?? b?.finPrevue ?? aujourdhui.add(const Duration(days: 30));
   var erreur = false;
   var erreurDates = false;
   // Suggestions figées à l'ouverture de la boîte : construites depuis les
@@ -574,6 +593,12 @@ Future<void> _ouvrirFormulaireProjet(BuildContext context, AppState state, {Proj
         width: dialogWidth(ctx, 440),
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (b != null) ...[
+              BandeauIa(b.remarques.isEmpty
+                  ? "Projet préparé par l'IA : relisez-le avant de le créer."
+                  : "Projet préparé par l'IA : relisez-le avant de le créer. ${b.remarques}"),
+              const SizedBox(height: 14),
+            ],
             Text('NOM DU PROJET *', style: AppTheme.label),
             const SizedBox(height: 6),
             TextField(controller: nomCtrl, style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text1),
@@ -685,6 +710,35 @@ Future<void> _ouvrirFormulaireProjet(BuildContext context, AppState state, {Proj
               left: _champDate(ctx, 'DÉBUT', debut, (d) => setLocal(() => debut = d)),
               right: _champDate(ctx, 'FIN PRÉVUE', finPrevue, (d) => setLocal(() => finPrevue = d)),
             ),
+            if (jalons.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Text('JALONS (${jalons.length})', style: AppTheme.label),
+              const SizedBox(height: 6),
+              for (var i = 0; i < jalons.length; i++)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.only(left: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.bg,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Row(children: [
+                    Expanded(child: Text(jalons[i].nom, style: GoogleFonts.dmSans(
+                        fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.text1))),
+                    const SizedBox(width: 8),
+                    Text(Fmt.jour(jalons[i].prevue), style: GoogleFonts.dmSans(
+                        fontSize: 12, color: AppColors.text3)),
+                    IconButton(
+                      tooltip: 'Retirer ce jalon',
+                      icon: const Icon(Icons.close, size: 16, color: AppColors.text3),
+                      onPressed: () => setLocal(() => jalons.removeAt(i)),
+                    ),
+                  ]),
+                ),
+              Text('Les dates des jalons se modifient ensuite depuis la fiche projet.',
+                  style: GoogleFonts.dmSans(fontSize: 11.5, color: AppColors.text3)),
+            ],
             if (erreur) ...[
               const SizedBox(height: 12),
               Text('Renseignez un nom de projet.',
@@ -715,11 +769,13 @@ Future<void> _ouvrirFormulaireProjet(BuildContext context, AppState state, {Proj
             if (!Projet.periodeEstValide(debut, finPrevue)) { setLocal(() => erreurDates = true); return; }
             final type = typeCtrl.text.trim();
             if (existing == null) {
-              state.addProjet(Projet(
+              cree = Projet(
                 id: state.nextId(),
                 nom: nom, type: type, mode: mode, clientId: clientId, client: client,
                 debut: debut, finPrevue: finPrevue,
-              ));
+                jalons: jalons,
+              );
+              state.addProjet(cree!);
             } else {
               state.updateProjet(existing
                 ..nom = nom
@@ -749,6 +805,7 @@ Future<void> _ouvrirFormulaireProjet(BuildContext context, AppState state, {Proj
     nomCtrl.dispose();
     typeCtrl.dispose();
   });
+  return cree;
 }
 
 // ─────────────────────────────────────────────────────────
@@ -783,7 +840,7 @@ void _ouvrirFicheProjet(BuildContext context, Projet projet) {
                 IconButton(
                   tooltip: 'Modifier',
                   icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.text2),
-                  onPressed: () => _ouvrirFormulaireProjet(ctx, state, existing: projet),
+                  onPressed: () => ouvrirFormulaireProjet(ctx, state, existing: projet),
                 ),
                 PopupMenuButton<String>(
                   tooltip: 'Actions',
@@ -1393,7 +1450,7 @@ class _LigneLivraisonRowState extends State<_LigneLivraisonRow> {
               filled: true, fillColor: AppColors.bg,
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: AppColors.border)),
               enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: AppColors.border)),
-              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: AppColors.primary)),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: AppColors.primary)),
             ),
             onSubmitted: (_) => _valider(),
             onEditingComplete: _valider,

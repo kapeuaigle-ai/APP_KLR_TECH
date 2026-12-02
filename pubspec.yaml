@@ -39,6 +39,11 @@ dependencies:
   file_picker: ^8.1.2
   path_provider: ^2.1.5
   crypto: ^3.0.7
+  http: ^1.6.0
+  url_launcher: ^6.3.3
+  image_picker: ^1.2.4
+  speech_to_text: 7.3.0
+  cryptography: ^2.9.0
 
 dev_dependencies:
   flutter_test:
@@ -47,6 +52,8 @@ dev_dependencies:
   # Utilisé uniquement par tool/build_logo_assets.dart (génération des assets
   # du logo), jamais par l'application elle-même.
   image: ^4.8.0
+  integration_test:
+    sdk: flutter
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

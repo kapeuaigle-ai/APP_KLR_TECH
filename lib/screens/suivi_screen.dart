@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../core/theme.dart';
@@ -8,6 +9,8 @@ import '../core/comptabilite.dart';
 import '../core/utils.dart';
 import '../widgets/common.dart';
 import '../widgets/responsive.dart';
+import '../widgets/ia_widgets.dart';
+import '../widgets/relance_dialog.dart';
 
 class SuiviScreen extends StatefulWidget {
   const SuiviScreen({super.key});
@@ -21,6 +24,28 @@ class _SuiviScreenState extends State<SuiviScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Comptabilité est un onglet de bureau. Bilan mensuel, clôture et
+    // rattachement de la dîme se lisent en tableaux croisés et engagent des
+    // écritures définitives : ni l'un ni l'autre ne se traite au pouce.
+    // Le reste du Suivi — engagements, dîme, tâches, notes — reste utile en
+    // déplacement et ne bouge pas.
+    //
+    // Le test porte sur l'APPAREIL (`isCompactDevice`) et non sur la largeur
+    // courante : un téléphone tourné en paysage dépasse le seuil de mise en
+    // page et retrouvait l'onglet.
+    final compact = isCompactDevice(context);
+    final onglets = <(String, Widget)>[
+      ('Engagements', const _EngagementsTab()),
+      if (!compact) ('Comptabilité', const _ComptaTab()),
+      ('Dîme', const _DimeTab()),
+      ('Tâches', const _TachesTab()),
+      ('Notes', const _NotesTab()),
+    ];
+    // L'onglet actif est borné : la fenêtre Windows peut passer sous le
+    // seuil alors que Comptabilité est ouvert, et la liste raccourcit alors
+    // d'un cran sous l'index mémorisé.
+    final tab = _tab.clamp(0, onglets.length - 1);
+
     return SingleChildScrollView(
       padding: pagePadding(context),
       child: ConstrainedBox(
@@ -30,19 +55,20 @@ class _SuiviScreenState extends State<SuiviScreen> {
           children: [
             Text('Suivi', style: AppTheme.h1),
             const SizedBox(height: 3),
-            Text('Engagements, comptabilité, dîme, tâches et notes internes.', style: GoogleFonts.dmSans(fontSize: 13.5, color: AppColors.text3)),
+            Text(
+              compact
+                  ? 'Engagements, dîme, tâches et notes internes.'
+                  : 'Engagements, comptabilité, dîme, tâches et notes internes.',
+              style: GoogleFonts.dmSans(fontSize: 13.5, color: AppColors.text3),
+            ),
             const SizedBox(height: 24),
             AppTabBar(
-              tabs: const ['Engagements', 'Comptabilité', 'Dîme', 'Tâches', 'Notes'],
-              selected: _tab,
+              tabs: [for (final o in onglets) o.$1],
+              selected: tab,
               onChanged: (i) => setState(() => _tab = i),
             ),
             const SizedBox(height: 20),
-            if (_tab == 0) const _EngagementsTab()
-            else if (_tab == 1) const _ComptaTab()
-            else if (_tab == 2) const _DimeTab()
-            else if (_tab == 3) const _TachesTab()
-            else const _NotesTab(),
+            onglets[tab].$2,
           ],
         ),
       ),
@@ -84,6 +110,8 @@ class _EngagementsTabState extends State<_EngagementsTab> {
   /// `montantDepense` — donc la marge — de son projet.
   int? _projetId;
   bool _erreur = false;
+  /// Résumé du reçu lu par l'IA, `null` si le formulaire a été saisi à la main.
+  String? _recuLu;
 
   bool get _estCreance => _sens == 'entrant';
 
@@ -145,6 +173,7 @@ class _EngagementsTabState extends State<_EngagementsTab> {
     _categorie = kCategoriesDepense.first;
     _projetId = null;
     _erreur = false;
+    _recuLu = null;
 
     await showDialog<void>(
       context: context,
@@ -180,6 +209,38 @@ class _EngagementsTabState extends State<_EngagementsTab> {
               Flexible(child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  // Dette : un reçu photographié préremplit le formulaire.
+                  // Rien n'est enregistré avant « Enregistrer ».
+                  if (!_estCreance) ...[
+                    if (_recuLu != null)
+                      BandeauIa('Reçu lu par l\'IA ($_recuLu) : vérifiez chaque champ. '
+                          'Un reçu étant déjà payé, son montant est saisi comme acompte versé.')
+                    else if (context.read<AppState>().moduleActif('assistant'))
+                      SecondaryBtn(
+                        label: 'Lire un reçu (photo)',
+                        icon: Icons.document_scanner_outlined,
+                        onTap: () async {
+                          final r = await lireRecuIa(ctx);
+                          if (r == null) return;
+                          setLocal(() {
+                            if (r.fournisseur.isNotEmpty) _tiersCtrl.text = r.fournisseur;
+                            if (r.description.isNotEmpty) _descCtrl.text = r.description;
+                            if (r.reference.isNotEmpty) _numCtrl.text = r.reference;
+                            if (r.montant > 0) {
+                              _montantCtrl.text = r.montant.toStringAsFixed(0);
+                              _acompteCtrl.text = r.montant.toStringAsFixed(0);
+                            }
+                            if (r.date != null) {
+                              _echeance = r.date!;
+                              _dateAcompte = r.date!;
+                            }
+                            _categorie = r.categorie;
+                            _recuLu = resumeRecu(r);
+                          });
+                        },
+                      ),
+                    const SizedBox(height: 14),
+                  ],
                   _field(_estCreance ? 'NOM DU DÉBITEUR' : 'CRÉANCIER',
                       _tf(_tiersCtrl, _estCreance ? 'Ex : Advans' : 'Ex : Orange CI')),
                   const SizedBox(height: 14),
@@ -1094,6 +1155,8 @@ Widget _engagementMenu(
           _soldeEngagement(context, state, e);
         case 'reglements':
           _gererReglements(context, state, e);
+        case 'relancer':
+          ouvrirRelance(context, e);
         case 'projet':
           _rattacherProjetDialog(context, state, e);
         case 'annuler':
@@ -1113,6 +1176,11 @@ Widget _engagementMenu(
         compactMenuItem(value: 'valider', icon: Icons.check_circle_outline,
             iconColor: AppColors.green,
             label: e.estEntrant ? 'Encaissée' : 'Marquer payée'),
+      // Relance : WhatsApp ou e-mail, message prérempli (rédigé par l'IA
+      // sur demande). Seulement pour ce qu'un client doit encore.
+      if (e.estEntrant && !e.solde && !e.annule)
+        compactMenuItem(value: 'relancer', icon: Icons.send_outlined,
+            iconColor: AppColors.orange, label: 'Relancer le client'),
       // Accessible tant que l'engagement peut porter des règlements, et en
       // correction seule une fois soldé — le libellé le dit explicitement
       // (défaut G4, Lot G) : « Gérer » laisserait croire que l'encours est
@@ -1827,6 +1895,12 @@ Widget _tf(TextEditingController c, String hint, {bool numeric = false, ValueCha
     controller: c,
     onChanged: onChanged,
     keyboardType: numeric ? TextInputType.number : TextInputType.text,
+    // Chiffres seuls pour un montant, comme les lignes de proforma. Le FCFA
+    // n'a pas de décimales, et sans ce filtre « 150.000 » (la notation
+    // courante) était lu 150 FCFA, « 1 500 000 » collé depuis l'app 0 FCFA.
+    inputFormatters: numeric
+        ? [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(12)]
+        : null,
     style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text1),
     decoration: InputDecoration(
       hintText: hint,
@@ -1835,7 +1909,7 @@ Widget _tf(TextEditingController c, String hint, {bool numeric = false, ValueCha
       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8), isDense: true,
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.primary)),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: AppColors.primary)),
     ),
   ),
 );
@@ -2061,7 +2135,7 @@ class _TachesTabState extends State<_TachesTab> {
             filled: true, fillColor: AppColors.bg,
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
             enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.primary)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: AppColors.primary)),
             contentPadding: const EdgeInsets.all(12),
           ),
         ),
@@ -2077,7 +2151,7 @@ class _TachesTabState extends State<_TachesTab> {
             filled: true, fillColor: AppColors.bg,
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
             enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.border)),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppColors.primary)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: AppColors.primary)),
             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             isDense: true,
           ),
@@ -2232,7 +2306,7 @@ class _NotesTabState extends State<_NotesTab> {
           height: 180,
           child: _AddNoteCard(onTap: () => setState(() => _editing = Note(
             id: context.read<AppState>().nextId(),
-            titre: '', contenu: '', color: AppColors.blue, date: "Aujourd'hui",
+            titre: '', contenu: '', color: AppColors.blue, date: Fmt.jour(DateTime.now()),
           ))),
         ),
       ],
@@ -2243,6 +2317,10 @@ class _NotesTabState extends State<_NotesTab> {
       breakpoint: 760,
       main: grid,
       side: _NoteEditor(
+        // Un état par note : sans clé, passer d'une note ouverte à une autre
+        // gardait les champs de la première, et « Enregistrer » les écrivait
+        // dans la seconde.
+        key: ValueKey(_editing!.id),
         note: _editing!,
         onSave: (n) {
           context.read<AppState>().saveNote(n);
@@ -2365,7 +2443,7 @@ class _NoteEditor extends StatefulWidget {
   final ValueChanged<Note> onSave;
   final VoidCallback onDelete;
   final VoidCallback onClose;
-  const _NoteEditor({required this.note, required this.onSave, required this.onDelete, required this.onClose});
+  const _NoteEditor({super.key, required this.note, required this.onSave, required this.onDelete, required this.onClose});
 
   @override
   State<_NoteEditor> createState() => _NoteEditorState();

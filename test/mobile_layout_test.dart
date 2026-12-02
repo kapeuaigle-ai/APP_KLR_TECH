@@ -7,6 +7,7 @@ import 'package:klr_tech_app/core/app_state.dart';
 import 'package:klr_tech_app/core/models.dart';
 import 'package:klr_tech_app/core/theme.dart';
 import 'package:klr_tech_app/widgets/sidebar.dart';
+import 'package:klr_tech_app/widgets/mobile_shell.dart';
 import 'package:klr_tech_app/widgets/app_header.dart';
 import 'package:klr_tech_app/widgets/responsive.dart';
 import 'package:klr_tech_app/widgets/common.dart';
@@ -30,9 +31,21 @@ void main() {
   /// Taille de bureau, pour vérifier qu'on n'a rien cassé au-dessus du seuil.
   const desktop = Size(1440, 900);
 
-  /// Les écrans balayés par les deux groupes « aucun débordement »
-  /// (téléphone § ci-dessous, bureau § F2 plus bas) : une seule liste, pour
-  /// que les deux balayages portent exactement sur les mêmes écrans.
+  /// Fenêtre de bureau ÉTROITE : au-dessus du seuil d'appareil compact (plus
+  /// petit côté 650 >= 600, donc tous les écrans et onglets existent) mais
+  /// sous le seuil de mise en page (largeur 650 < 700, donc barre du bas et
+  /// cartes). C'est la fenêtre Windows qu'on a réduite — et le seul endroit
+  /// où le rendu en cartes de l'onglet Comptabilité s'observe encore.
+  const fenetreEtroite = Size(650, 900);
+
+  /// Le même téléphone, tourné. 914 px de large : AU-DESSUS du seuil de mise
+  /// en page, donc la barre latérale de bureau s'affiche — mais le plus petit
+  /// côté vaut toujours 411, donc l'appareil reste un téléphone et garde le
+  /// jeu de fonctions de la version mobile.
+  const phoneLandscape = Size(914, 411);
+
+  /// Tous les écrans de l'application : c'est la liste du balayage bureau
+  /// (§ F2 plus bas).
   const screens = <(NavScreen, String)>[
     (NavScreen.dashboard,  'Tableau de bord'),
     (NavScreen.documents,  'Documents'),
@@ -42,7 +55,15 @@ void main() {
     (NavScreen.activites,  'Activités'),
     (NavScreen.rapports,   'Rapports'),
     (NavScreen.parametres, 'Paramètres'),
+(NavScreen.assistant, 'Assistant'),
   ];
+
+  /// Les écrans réellement atteignables sur téléphone : la version mobile
+  /// est volontairement réduite au travail de terrain et laisse au bureau le
+  /// tableau de bord, Activités et Rapports (§ `isPhoneUnreachable`). Les
+  /// pomper à 360 px ne testerait qu'une redirection vers Documents.
+  final screensPhone =
+      screens.where((e) => !isPhoneUnreachable(e.$1)).toList();
 
   Future<AppState> pumpApp(WidgetTester tester, {
     required Size size,
@@ -56,7 +77,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     state ??= AppState()..login('admin', 'admin');
-    if (screen != NavScreen.dashboard) state.navigate(screen);
+    state.navigate(screen);
 
     await tester.pumpWidget(
       ChangeNotifierProvider<AppState>.value(
@@ -115,12 +136,14 @@ void main() {
 
       expect(find.byType(Sidebar), findsNothing);
       expect(find.byType(AppHeader), findsNothing);
-      // Les cinq entrées de la barre du bas. Clients a cédé sa place à
-      // Projets et vit désormais dans « Plus » : on consulte l'avancement
-      // tous les jours, on modifie une fiche client rarement.
-      for (final label in ['Bord', 'Docs', 'Projets', 'Suivi', 'Plus']) {
+      // Les cinq entrées de la barre du bas. Le tableau de bord n'y figure
+      // plus — il est réservé au bureau — et Clients a repris la place ainsi
+      // libérée.
+      for (final label in ['Docs', 'Projets', 'Clients', 'Suivi', 'Plus']) {
         expect(find.text(label), findsWidgets, reason: 'entrée « $label » absente');
       }
+      expect(find.text('Bord'), findsNothing,
+          reason: 'le tableau de bord n\'a plus d\'entrée sur téléphone');
     });
 
     testWidgets('bureau : sidebar et en-tête conservés, pas de barre du bas',
@@ -134,7 +157,9 @@ void main() {
 
     testWidgets('la barre du bas navigue réellement', (tester) async {
       final state = await pumpApp(tester, size: phone);
-      expect(state.screen, NavScreen.dashboard);
+      // L'état part sur le tableau de bord (défaut d'AppState) ; la coquille
+      // téléphone le rabat sur l'accueil, Documents.
+      expect(state.screen, kPhoneHomeScreen);
 
       await tester.tap(find.text('Projets').first);
       await tester.pumpAndSettle();
@@ -145,32 +170,172 @@ void main() {
       expect(state.screen, NavScreen.suivi);
     });
 
-    testWidgets('la feuille « Plus » donne accès aux écrans restants',
+    testWidgets('la feuille « Plus » ne contient que Gantt et Paramètres',
         (tester) async {
       final state = await pumpApp(tester, size: phone);
 
       await tester.tap(find.text('Plus'));
       await tester.pumpAndSettle();
 
-      // Clients y figure depuis qu'il a cédé sa place à Projets dans la
-      // barre du bas.
-      for (final label in ['Clients', 'Gantt', 'Activités', 'Rapports', 'Paramètres']) {
+      for (final label in ['Gantt', 'Paramètres']) {
         expect(find.text(label), findsWidgets, reason: '« $label » absent de Plus');
       }
+      // Activités et Rapports sont sortis de la version mobile : ils ne
+      // doivent réapparaître ni dans la barre, ni dans la feuille.
+      for (final label in ['Activités', 'Rapports']) {
+        expect(find.text(label), findsNothing,
+            reason: '« $label » ne doit plus être atteignable sur téléphone');
+      }
 
-      await tester.tap(find.text('Rapports'));
+      await tester.tap(find.text('Gantt'));
       await tester.pumpAndSettle();
-      expect(state.screen, NavScreen.rapports);
+      expect(state.screen, NavScreen.gantt);
     });
 
-    testWidgets('« Plus » atteint bien Clients', (tester) async {
+    testWidgets('la barre du bas atteint bien Clients', (tester) async {
       final state = await pumpApp(tester, size: phone);
-      await tester.tap(find.text('Plus'));
-      await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Clients').last);
+      await tester.tap(find.text('Clients').first);
       await tester.pumpAndSettle();
       expect(state.screen, NavScreen.clients);
+    });
+  });
+
+  // ── Écrans réservés au bureau ───────────────────────────
+  //
+  // Le retrait n'est pas qu'une affaire d'entrées de menu : un état pointant
+  // sur un écran de bureau (démarrage de l'app, ou fenêtre Windows qu'on
+  // rétrécit en cours de consultation) doit être rabattu sur l'accueil,
+  // sinon l'écran resterait affiché sans onglet actif pour en sortir.
+  group('écrans réservés au bureau', () {
+    for (final (screen, label) in screens.where((e) => isPhoneUnreachable(e.$1))) {
+      testWidgets('$label est rabattu sur l\'accueil téléphone', (tester) async {
+        final state = await pumpApp(tester, size: phone, screen: screen);
+        await tester.pumpAndSettle();
+
+        expect(state.screen, kPhoneHomeScreen);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('$label reste accessible sur bureau', (tester) async {
+        final state = await pumpApp(tester, size: desktop, screen: screen);
+        expect(state.screen, screen);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
+  // ── Téléphone en paysage ────────────────────────────────
+  //
+  // Le défaut que ce groupe verrouille : la version mobile était gouvernée
+  // par la LARGEUR courante (< 700 px). Tourner un Pixel 7 porte sa largeur à
+  // 914 px, donc l'app repassait en disposition bureau et retrouvait le
+  // tableau de bord, les Activités, les Rapports, et les onglets Comptabilité
+  // et Données — tous censés avoir quitté la version mobile.
+  //
+  // La mise en page, elle, suit toujours la largeur : en paysage un téléphone
+  // a bel et bien la place de la barre latérale et des tableaux. Ce sont deux
+  // questions distinctes, d'où les deux prédicats (§ `responsive.dart`).
+  group('téléphone en paysage', () {
+    testWidgets('la mise en page bureau s\'applique bien', (tester) async {
+      await pumpApp(tester, size: phoneLandscape, screen: NavScreen.documents);
+      expect(find.byType(Sidebar), findsOneWidget,
+          reason: '914 px de large : la largeur suffit à la barre latérale');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('mais les écrans de bureau restent hors d\'atteinte',
+        (tester) async {
+      await pumpApp(tester, size: phoneLandscape, screen: NavScreen.documents);
+      for (final label in ['Dashboard', 'Activités', 'Rapports']) {
+        expect(find.text(label), findsNothing,
+            reason: '« $label » reparaît dans la barre latérale une fois le '
+                'téléphone tourné');
+      }
+      // Les écrans conservés, eux, doivent bien être là.
+      for (final label in ['Documents', 'Clients', 'Projets', 'Suivi', 'Paramètres']) {
+        expect(find.text(label), findsWidgets, reason: '« $label » absent');
+      }
+    });
+
+    testWidgets('un état sur un écran de bureau est rabattu sur l\'accueil',
+        (tester) async {
+      // Cas réel : l'app démarre sur le tableau de bord (défaut d'AppState),
+      // téléphone tenu à l'horizontale.
+      final state = await pumpApp(tester, size: phoneLandscape, screen: NavScreen.dashboard);
+      await tester.pumpAndSettle();
+
+      expect(state.screen, kPhoneHomeScreen);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Suivi : Comptabilité reste absent', (tester) async {
+      await pumpApp(tester, size: phoneLandscape, screen: NavScreen.suivi);
+      expect(find.text('Comptabilité'), findsNothing);
+      expect(find.text('Engagements'), findsWidgets);
+    });
+
+    testWidgets('Paramètres : Données reste absent', (tester) async {
+      await pumpApp(tester, size: phoneLandscape, screen: NavScreen.parametres);
+      expect(find.text('Données'), findsNothing);
+      expect(find.text('Entreprise'), findsWidgets);
+    });
+
+    testWidgets('une vraie fenêtre de bureau basse garde tout', (tester) async {
+      // Contre-épreuve, et la raison du seuil à 600 : un écran 1280x720 laisse
+      // moins de 700 px de haut une fois la barre des tâches déduite. Il ne
+      // doit surtout pas être pris pour un téléphone.
+      await pumpApp(tester, size: const Size(1280, 660), screen: NavScreen.documents);
+      for (final label in ['Dashboard', 'Activités', 'Rapports']) {
+        expect(find.text(label), findsWidgets,
+            reason: 'une fenêtre de bureau basse perd « $label »');
+      }
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  // ── Onglets retirés du téléphone ────────────────────────
+  group('onglets réservés au bureau', () {
+    testWidgets('Suivi : Comptabilité absent sur téléphone, présent sur bureau',
+        (tester) async {
+      await pumpApp(tester, size: phone, screen: NavScreen.suivi);
+      expect(find.text('Comptabilité'), findsNothing,
+          reason: 'l\'onglet Comptabilité est réservé au bureau');
+      // Les autres onglets du Suivi restent, eux, bien en place.
+      for (final label in ['Engagements', 'Dîme', 'Tâches', 'Notes']) {
+        expect(find.text(label), findsWidgets, reason: '« $label » a disparu du Suivi');
+      }
+
+      await pumpApp(tester, size: desktop, screen: NavScreen.suivi);
+      expect(find.text('Comptabilité'), findsWidgets);
+    });
+
+    testWidgets('Paramètres : Données absent sur téléphone, présent sur bureau',
+        (tester) async {
+      await pumpApp(tester, size: phone, screen: NavScreen.parametres);
+      expect(find.text('Données'), findsNothing,
+          reason: 'l\'onglet Données est réservé au bureau');
+      for (final label in ['Entreprise', 'Facturation', 'Sécurité']) {
+        expect(find.text(label), findsWidgets, reason: '« $label » a disparu des Paramètres');
+      }
+
+      await pumpApp(tester, size: desktop, screen: NavScreen.parametres);
+      expect(find.text('Données'), findsWidgets);
+    });
+
+    testWidgets('un onglet de bureau ouvert survit au rétrécissement de la fenêtre',
+        (tester) async {
+      // Le dernier onglet des Paramètres est sélectionné sur grand écran,
+      // puis la fenêtre passe sous le seuil : la liste perd un élément sous
+      // l'index mémorisé. Sans bornage, l'accès hors limites lève.
+      await pumpApp(tester, size: desktop, screen: NavScreen.parametres);
+      await tester.tap(find.text('Données'));
+      await tester.pumpAndSettle();
+
+      tester.view.physicalSize = phone;
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Entreprise'), findsWidgets);
     });
   });
 
@@ -222,8 +387,11 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Nouvelle Dépense', (tester) async {
-      await pumpApp(tester, size: phone, screen: NavScreen.suivi);
+    testWidgets('Nouvelle Dépense (fenêtre étroite)', (tester) async {
+      // Cette boîte s'ouvre depuis l'onglet Comptabilité, absent des appareils
+      // compacts : c'est en fenêtre de bureau réduite qu'elle se rend dans sa
+      // disposition la plus serrée.
+      await pumpApp(tester, size: fenetreEtroite, screen: NavScreen.suivi);
       await tester.tap(find.text('Comptabilité').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Nouvelle Dépense').first);
@@ -235,7 +403,10 @@ void main() {
       // La boîte « À propos » fixait 380 px de contenu ; elle est bornée par
       // dialogWidth, ce que rien ne vérifiait sur téléphone.
       await pumpApp(tester, size: phone);
-      await tester.tap(find.byIcon(Icons.search));
+      // Ciblé par le tooltip, pas par l'icône : l'accueil téléphone est
+      // désormais Documents, dont le champ de filtre porte lui aussi une
+      // loupe — `byIcon(Icons.search)` en trouverait deux.
+      await tester.tap(find.byTooltip('Rechercher'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
@@ -363,7 +534,7 @@ void main() {
   // rendu levée pendant le build : si un Row déborde ou si un dialogue est
   // plus large que l'écran, le test échoue ici.
   group('aucun débordement sur 360 x 800', () {
-    for (final (screen, label) in screens) {
+    for (final (screen, label) in screensPhone) {
       testWidgets(label, (tester) async {
         await pumpApp(tester, size: phone, screen: screen);
         expect(tester.takeException(), isNull);
@@ -513,9 +684,9 @@ void main() {
       expect(find.byType(ListCard), findsWidgets);
     });
 
-    testWidgets('Suivi / Comptabilité : les trois sections en cartes',
+    testWidgets('Suivi / Comptabilité : les trois sections en cartes en fenêtre étroite',
         (tester) async {
-      await pumpApp(tester, size: phone, screen: NavScreen.suivi);
+      await pumpApp(tester, size: fenetreEtroite, screen: NavScreen.suivi);
       await tester.tap(find.text('Comptabilité'));
       await tester.pumpAndSettle();
 
@@ -623,7 +794,7 @@ void main() {
 
   // ── Onglets ─────────────────────────────────────────────
   group('barres d\'onglets défilantes', () {
-    testWidgets('les cinq onglets du Suivi tiennent sans déborder',
+    testWidgets('les quatre onglets du Suivi tiennent sans déborder',
         (tester) async {
       await pumpApp(tester, size: phone, screen: NavScreen.suivi);
 

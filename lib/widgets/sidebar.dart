@@ -4,7 +4,9 @@ import 'package:provider/provider.dart';
 import '../core/theme.dart';
 import '../core/models.dart';
 import '../core/app_state.dart';
-import 'klr_logo.dart';
+import 'logo_entreprise.dart';
+import 'mobile_shell.dart';
+import 'responsive.dart';
 
 class Sidebar extends StatelessWidget {
   /// Mode compact (icônes seules) pour les écrans étroits.
@@ -17,6 +19,7 @@ class Sidebar extends StatelessWidget {
     (NavScreen.clients, 'Clients', Icons.person_outline_rounded),
     (NavScreen.projets, 'Projets', Icons.dashboard_customize_outlined),
     (NavScreen.suivi, 'Suivi', Icons.check_box_outlined),
+    (NavScreen.assistant, 'Assistant', Icons.auto_awesome_outlined),
     (NavScreen.activites, 'Activités', Icons.show_chart_rounded),
     (NavScreen.rapports, 'Rapports', Icons.bar_chart_rounded),
     (NavScreen.parametres, 'Paramètres', Icons.settings_outlined),
@@ -25,6 +28,16 @@ class Sidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    // Sur un téléphone en PAYSAGE, la largeur suffit à la mise en page de
+    // bureau (914 px sur un Pixel 7) et c'est bien cette barre latérale qui
+    // s'affiche — mais l'appareil reste un téléphone, donc le jeu de
+    // fonctions reste celui de la version mobile. Sans ce filtre, tourner le
+    // téléphone faisait réapparaître Dashboard, Activités et Rapports.
+    // Modules hors licence (profil d'entreprise) : entrées retirées.
+    final items = [
+      for (final i in _navItems)
+        if (state.ecranActif(i.$1) && !(isCompactDevice(context) && isPhoneUnreachable(i.$1))) i,
+    ];
     return Container(
       width: compact ? 64 : 210,
       color: AppColors.sidebar,
@@ -34,7 +47,7 @@ class Sidebar extends StatelessWidget {
           Expanded(
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              children: _navItems.map((item) {
+              children: items.map((item) {
                 final (screen, label, icon) = item;
                 // Gantt est accessible depuis Projets : le met en surbrillance aussi
                 final active = (state.screen == screen ||
@@ -61,17 +74,18 @@ class _Logo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = context.watch<AppState>().settings;
     if (compact) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 20),
-        child: KlrLogo(height: 30, markOnly: true),
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 20),
+        child: LogoEntreprise(logo: s.logo, nom: s.nomAffiche, height: 30),
       );
     }
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
       child: Row(
         children: [
-          const KlrLogo(height: 32, markOnly: true),
+          LogoEntreprise(logo: s.logo, nom: s.nomAffiche, height: 32),
           const SizedBox(width: 10),
           // `Expanded` + ellipse sur chaque ligne : sans lui, une échelle de
           // texte système agrandie (accessibilité, 200 %) pousse la colonne
@@ -82,7 +96,7 @@ class _Logo extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('KLR TECH', style: GoogleFonts.dmSans(
+                Text(s.nomAffiche, style: GoogleFonts.dmSans(
                   color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700, letterSpacing: 0.4,
                 ), overflow: TextOverflow.ellipsis),
                 Text('Gestion', style: GoogleFonts.dmSans(
@@ -185,7 +199,7 @@ class _UserProfile extends StatelessWidget {
   Widget build(BuildContext context) {
     final avatar = Container(
       width: 34, height: 34,
-      decoration: const BoxDecoration(color: AppColors.primary, shape: BoxShape.circle),
+      decoration: BoxDecoration(color: AppColors.primary, shape: BoxShape.circle),
       alignment: Alignment.center,
       child: Text('KL', style: GoogleFonts.dmSans(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
     );

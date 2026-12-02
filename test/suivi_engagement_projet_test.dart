@@ -249,9 +249,13 @@ void main() {
       expect(find.text('PROJET'), findsOneWidget);
     });
 
-    testWidgets('le formulaire de dépense avec sélecteur de projet ne déborde pas à 360x800',
+    // La boîte « Nouvelle Dépense » s'ouvre depuis l'onglet Comptabilité, qui
+    // n'existe pas sur un appareil compact. On la vise donc en fenêtre de
+    // bureau étroite (650 px), où elle se rend en disposition resserrée —
+    // c'est là que le sélecteur de projet est le plus à l'étroit.
+    testWidgets('le formulaire de dépense avec sélecteur de projet ne déborde pas en fenêtre étroite',
         (tester) async {
-      tester.view.physicalSize = const Size(360, 800);
+      tester.view.physicalSize = const Size(650, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 

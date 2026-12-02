@@ -5,7 +5,7 @@ import '../core/models.dart';
 import '../core/document_pagination.dart';
 import '../core/signature_image.dart';
 import '../core/utils.dart';
-import 'klr_logo.dart';
+import 'logo_entreprise.dart';
 
 // ─────────────────────────────────────────────────────────
 //  A4 Preview — paginated automatiquement
@@ -45,11 +45,7 @@ class DocumentPreview extends StatelessWidget {
   // Le BL ne comporte aucun prix : ni P.U., ni montant, ni totaux.
   bool get _isBl => type == 'bl';
 
-  String get _typeLabel {
-    if (type == 'proforma') return 'FACTURE PROFORMA';
-    if (type == 'facture') return 'FACTURE';
-    return 'BON DE LIVRAISON';
-  }
+  String get _typeLabel => settings.titreDocument(type);
 
   /// Ligne date de l'en-tête, vide si le manager n'a rien saisi.
   String get _dateStr => date.trim().isEmpty ? '' : 'Date : ${date.trim()}';
@@ -119,9 +115,9 @@ class DocumentPreview extends StatelessWidget {
                 // En-tête complet (page 1)
                 Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
-                    const KlrLogo(height: 26, markOnly: true),
+                    LogoEntreprise(logo: settings.logo, nom: settings.nomAffiche, height: 26),
                     const SizedBox(width: 8),
-                    Text('KLR TECH', style: GoogleFonts.dmSans(
+                    Text(settings.nomAffiche, style: GoogleFonts.dmSans(
                         fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.text1, letterSpacing: 0.5)),
                   ]),
                   const Spacer(),
@@ -160,9 +156,9 @@ class DocumentPreview extends StatelessWidget {
               ] else ...[
                 // Mini en-tête de continuation
                 Row(children: [
-                  const KlrLogo(height: 18, markOnly: true),
+                  LogoEntreprise(logo: settings.logo, nom: settings.nomAffiche, height: 18),
                   const SizedBox(width: 6),
-                  Text('KLR TECH', style: GoogleFonts.dmSans(
+                  Text(settings.nomAffiche, style: GoogleFonts.dmSans(
                       fontSize: 11, fontWeight: FontWeight.w900, color: AppColors.text1, letterSpacing: 0.5)),
                   const Spacer(),
                   Column(crossAxisAlignment: CrossAxisAlignment.end, children: [

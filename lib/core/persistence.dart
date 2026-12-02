@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:path_provider/path_provider.dart';
+import 'dossier_donnees.dart';
 
 /// Abstraction du stockage : une seule chaîne JSON lue et écrite. Le
 /// découpage en interface permet d'injecter un store mémoire dans les tests.
@@ -31,6 +31,16 @@ abstract class Store {
   /// [FileStore.writeBackup]. Ne fait rien tant qu'aucun appelant n'en a
   /// besoin (`NoopStore`, ou avant qu'une migration ne l'appelle).
   Future<void> writeBackup(String data);
+
+  /// Met de côté, intact, un contenu que l'application n'a PAS su charger
+  /// (fichier illisible, ou écrit par une version plus récente), AVANT que
+  /// la première écriture ne le remplace. Rend le chemin de la copie, ou
+  /// `null` si rien n'a pu être conservé.
+  ///
+  /// Sans elle, la première modification du manager — ou la clôture
+  /// mensuelle lancée au démarrage — écrasait le vrai fichier avec les
+  /// données d'exemple : la perte était totale et silencieuse.
+  Future<String?> mettreDeCote(String data, String motif);
 }
 
 /// Store neutre : ne persiste rien. Utilisé tant que l'app n'est pas
@@ -43,6 +53,8 @@ class NoopStore implements Store {
   void write(String data) {}
   @override
   Future<void> writeBackup(String data) async {}
+  @override
+  Future<String?> mettreDeCote(String data, String motif) async => null;
 }
 
 /// Persistance disque : un fichier JSON dans le dossier applicatif de l'OS
@@ -57,7 +69,7 @@ class FileStore implements Store {
 
   Future<File> _file() async {
     if (_cached != null) return _cached!;
-    final dir = await getApplicationSupportDirectory();
+    final dir = await dossierDonnees();
     return _cached = File('${dir.path}${Platform.pathSeparator}$_fileName');
   }
 
@@ -87,13 +99,36 @@ class FileStore implements Store {
       throw StateError(
           'FileStore.write appelé avant que read() ait résolu le chemin du fichier.');
     }
-    f.writeAsStringSync(data, flush: true);
+    // Écriture ATOMIQUE : le contenu complet part dans un fichier temporaire,
+    // qui remplace ensuite l'original d'un seul renommage. Écrire en place
+    // laissait, sur une coupure de courant ou un plantage en cours
+    // d'écriture, un JSON tronqué — illisible au démarrage suivant.
+    final tmp = File('${f.path}.tmp');
+    tmp.writeAsStringSync(data, flush: true);
+    tmp.renameSync(f.path);
+  }
+
+  @override
+  Future<String?> mettreDeCote(String data, String motif) async {
+    try {
+      final f = await _file();
+      final n = DateTime.now();
+      String p2(int v) => v.toString().padLeft(2, '0');
+      final horodatage = '${n.year}${p2(n.month)}${p2(n.day)}-'
+          '${p2(n.hour)}${p2(n.minute)}${p2(n.second)}';
+      final base = f.path.substring(0, f.path.length - '.json'.length);
+      final copie = File('$base.$motif-$horodatage.json');
+      await copie.writeAsString(data, flush: true);
+      return copie.path;
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
   Future<void> writeBackup(String data) async {
     try {
-      final dir = await getApplicationSupportDirectory();
+      final dir = await dossierDonnees();
       final f = File('${dir.path}${Platform.pathSeparator}$_backupFileName');
       // Un second lancement ne doit jamais écraser la première v1 : c'est
       // elle, et elle seule, qui garantit la réversibilité.

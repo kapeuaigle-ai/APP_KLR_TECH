@@ -21,5 +21,5 @@ double toDouble(dynamic v) => (v as num).toDouble();
 // ── Nav Screen enum ──────────────────────────────────────
 enum NavScreen {
   dashboard, documents, clients, projets, suivi, activites, rapports,
-  parametres, gantt, documentCreate,
+  parametres, gantt, documentCreate, assistant,
 }
