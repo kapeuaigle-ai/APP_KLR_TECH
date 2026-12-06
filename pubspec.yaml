@@ -43,7 +43,11 @@ dependencies:
   url_launcher: ^6.3.3
   image_picker: ^1.2.4
   speech_to_text: 7.3.0
+  # Dictée continue sous Windows : speech_to_text n'y garde que la 1re phrase.
+  dictee_windows:
+    path: packages/dictee_windows
   cryptography: ^2.9.0
+  record: ^6.2.1
 
 dev_dependencies:
   flutter_test:

@@ -89,8 +89,6 @@ class _Fournisseur {
   bool liste = false;
   bool test = false;
 
-  bool get renseigne => adresse.text.trim().isNotEmpty && modele.text.trim().isNotEmpty;
-
   /// Le fournisseur courant de la liste, ou `null` pour une autre adresse.
   String? get preset {
     final a = ClientIa.normaliserAdresse(adresse.text);
@@ -142,13 +140,40 @@ class _IaReglagesTabState extends State<IaReglagesTab> {
             ClientIa.normaliserAdresse(_principal.adresse.text)) {
       cle = _principal.cle.text.trim();
     }
-    return ClientIa(adresse: f.adresse.text, cle: cle, modele: f.modele.text.trim());
+    // Modèle vide : choisi au premier envoi (un test, par exemple), et
+    // affiché aussitôt dans le champ.
+    return ClientIa(adresse: f.adresse.text, cle: cle, modele: f.modele.text.trim(),
+        surModeleChoisi: (m) { if (mounted) setState(() => f.modele.text = m); });
+  }
+
+  /// Fournisseur utilisable : une adresse, avec une clé (le modèle est alors
+  /// choisi automatiquement) ou un modèle (serveur local sans clé).
+  bool _pret(_Fournisseur f) {
+    final c = _client(f);
+    return f.adresse.text.trim().isNotEmpty && (c.cle.isNotEmpty || c.modele.isNotEmpty);
   }
 
   /// Le fournisseur qui recevra les images avec les réglages affichés.
-  _Fournisseur get _fournisseurImages => _imageSepare && _image.renseigne ? _image : _principal;
+  _Fournisseur get _fournisseurImages => _imageSepare && _pret(_image) ? _image : _principal;
 
-  void _enregistrer() {
+  Future<void> _enregistrer() async {
+    // Une clé sans modèle : le modèle est choisi tout de suite parmi ceux
+    // que donne la clé, pour que le manager le voie. En cas d'échec (réseau,
+    // clé refusée), il le sera au premier usage.
+    final choisis = <String>[];
+    String? echec;
+    for (final f in [_principal, if (_imageSepare) _image]) {
+      if (f.modele.text.trim().isNotEmpty || !_pret(f)) continue;
+      final c = _client(f);
+      try {
+        // Le principal traite aussi les images quand il est seul.
+        await c.assurerModele(images: identical(f, _image) || !_imageSepare);
+        choisis.add(c.modele);
+      } on IaException catch (e) {
+        echec ??= e.message;
+      }
+    }
+    if (!mounted) return;
     final state = context.read<AppState>();
     final r = state.appareil.copie()
       ..iaAdresse = ClientIa.normaliserAdresse(_principal.adresse.text)
@@ -165,17 +190,19 @@ class _IaReglagesTabState extends State<IaReglagesTab> {
     final ok = state.majReglagesAppareil(r);
     if (!ok) {
       _message(context, "Les réglages n'ont pas pu être écrits sur le disque.", erreur: true);
-    } else if (_imageSepare && !_image.renseigne) {
-      _message(context, 'Réglages enregistrés. Fournisseur des images incomplet (adresse '
-          'ou modèle manquant) : les images passeront par le fournisseur principal.');
+    } else if (echec != null) {
+      _message(context, 'Réglages enregistrés, mais le modèle n\'a pas pu être choisi : $echec',
+          erreur: true);
+    } else if (choisis.isNotEmpty) {
+      _message(context, 'Réglages enregistrés. Modèle choisi : ${choisis.join(' / ')}.');
     } else {
       _message(context, 'Réglages de l\'IA enregistrés sur cet appareil.');
     }
   }
 
   Future<void> _tester(_Fournisseur f) async {
-    if (!f.renseigne) {
-      _message(context, "Renseignez d'abord l'adresse de l'API et le modèle.", erreur: true);
+    if (!_pret(f)) {
+      _message(context, "Renseignez d'abord l'adresse de l'API et la clé.", erreur: true);
       return;
     }
     setState(() => f.test = true);
@@ -194,8 +221,8 @@ class _IaReglagesTabState extends State<IaReglagesTab> {
   /// qu'il les lit, avant d'essayer sur une vraie photo.
   Future<void> _testerImages() async {
     final f = _fournisseurImages;
-    if (!f.renseigne) {
-      _message(context, "Renseignez d'abord l'adresse de l'API et le modèle.", erreur: true);
+    if (!_pret(f)) {
+      _message(context, "Renseignez d'abord l'adresse de l'API et la clé.", erreur: true);
       return;
     }
     final client = _client(f);

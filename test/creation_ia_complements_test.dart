@@ -58,6 +58,93 @@ void main() {
   setUpAll(loadTestFonts);
   tearDown(() => AssistantIa.clientDeTest = null);
 
+  // Retour du manager (06/12/2026) : après une image, l'IA demandait le nom
+  // du client deux fois (champ « Nom du client » + sa propre question) et
+  // jamais son adresse.
+  test("questions de l'IA sur le nom ou l'adresse du client : écartées", () {
+    const surLeClient = [
+      'Pour quel client est cette proforma ?',
+      'Quel est le nom du client ?',
+      'Quel client ? (aucun retenu)',
+      'Nom du client ?',
+      'Client ?',
+      "Quelle est l'adresse du client ?",
+      'Adresse de livraison ?',
+      'À qui est destinée cette proforma ?',
+      'Où est situé le client ?',
+      "Quelle est l'identité du client ?",
+      'Pour quelle société ?',
+    ];
+    const autres = [
+      'Combien de caméras ? (4 retenues)',
+      'Quelle marque de caméra ?',
+      'Le client veut-il la pose ? (pose incluse)',
+      'Quel nombre de points réseau pour le client ? (8 retenus)',
+      'Quel délai de livraison ?',
+    ];
+    expect(AssistantIa.questionsHorsClient([...surLeClient, ...autres]), autres);
+    expect(AssistantIa.questionsHorsClient(['Quelle marque ?', 'quelle  marque ?']), ['Quelle marque ?'],
+        reason: 'doublons retirés');
+  });
+
+  test("compléments : l'adresse saisie s'applique, et part en précision", () {
+    final s = _etat();
+    final p = ProformaProposee(client: 'Boutique Zénith', clientId: null, clientAdresse: '', objet: 'x',
+        remarques: '', lignes: [LineItem(ref: '01', designation: 'Caméra', qte: 4, pu: 45000)]);
+    expect(const ComplementIa(adresse: 'Cocody, Abidjan').appliquer(p, s.clients).clientAdresse,
+        'Cocody, Abidjan');
+    expect(const ComplementIa(adresse: 'Cocody').enPrecisions([]), ['Adresse du client : Cocody']);
+  });
+
+  testWidgets('client manquant : nom puis adresse demandés une fois, sans question en double', (tester) async {
+    final state = _etat();
+    var appels = 0;
+    AssistantIa.clientDeTest = MockClient((_) async {
+      appels++;
+      return _proforma(
+        lignes: [{'designation': 'Caméra', 'quantite': 4, 'prix_unitaire': 45000}],
+        questions: ['Pour quel client est cette proforma ?', 'Quel est le nom du client ?',
+          'Combien de caméras ? (4 retenues)'],
+      );
+    });
+    await _ouvrir(tester, state);
+
+    expect(find.text('Compléter la proforma'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Nom du client'), findsOneWidget);
+    final adresse = find.widgetWithText(TextField, 'Adresse du client (ville, commune, quartier…)');
+    expect(adresse, findsOneWidget);
+    expect(find.text('Pour quel client est cette proforma ?'), findsNothing);
+    expect(find.text('Quel est le nom du client ?'), findsNothing);
+    expect(find.text('Combien de caméras ? (4 retenues)'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'Nom du client'), 'Boutique Zénith');
+    await tester.enterText(adresse, 'Cocody, Abidjan');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Appliquer'));
+    await tester.pumpAndSettle();
+
+    expect(appels, 1);
+    expect(state.modeleProforma!.client, 'Boutique Zénith');
+    expect(state.modeleProforma!.clientAddr, 'Cocody, Abidjan');
+  });
+
+  testWidgets('client connu choisi par son nom : son adresse vient de sa fiche', (tester) async {
+    final state = _etat();
+    final connu = state.clients.firstWhere((c) => c.address.isNotEmpty);
+    AssistantIa.clientDeTest = MockClient((_) async =>
+        _proforma(lignes: [{'designation': 'Caméra', 'quantite': 4, 'prix_unitaire': 45000}]));
+    await _ouvrir(tester, state);
+    final champAdresse = find.widgetWithText(TextField, 'Adresse du client (ville, commune, quartier…)');
+    expect(champAdresse, findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Nom du client'), connu.name);
+    await tester.pumpAndSettle();
+    expect(champAdresse, findsNothing, reason: "l'adresse est déjà connue");
+    await tester.tap(find.text('Appliquer'));
+    await tester.pumpAndSettle();
+    expect(state.modeleProforma!.clientAddr, connu.address);
+  });
+
+
   group('ne refuse pas faute d\'information', () {
     test('réponse en phrase au lieu du brouillon : transmise comme question', () async {
       final ia = AssistantIa(_etat(), client: MockClient((_) async =>
@@ -70,6 +157,39 @@ void main() {
       final ia = AssistantIa(_etat(), client: MockClient((_) async => _proforma(lignes: [])));
       expect(() => ia.proposerProforma('bonjour'), throwsA(isA<IaQuestion>()));
     });
+
+    test('aucun article : le brouillon (client, objet) accompagne la question', () async {
+      final ia = AssistantIa(_etat(), client: MockClient((_) async => _proforma(lignes: [], client: 'Groupe Alpha')));
+      expect(() => ia.proposerProforma('proforma pour Groupe Alpha'),
+          throwsA(isA<IaQuestion>().having((q) => (q.brouillon as ProformaProposee).client, 'client', 'Groupe Alpha')));
+    });
+
+    test('projet sans nom : question, avec le brouillon', () async {
+      final ia = AssistantIa(_etat(), client: MockClient((_) async => _texte(jsonEncode({
+            'nom': '', 'client': '', 'type': '', 'debut': '2026-12-10', 'fin_prevue': '', 'mode': 'quantites',
+            'jalons': [], 'questions': ['Quel projet ?'], 'remarques': '',
+          }))));
+      expect(() => ia.proposerProjet('bonjour'), throwsA(isA<IaQuestion>()
+          .having((q) => q.message, 'message', 'Quel projet ?')
+          .having((q) => (q.brouillon as ProjetPropose).debut, 'début', DateTime(2026, 12, 10))));
+    });
+
+    // Retour du manager (03/12/2026) : les précisions demandées à partir
+    // d'une image sont le bon comportement ; texte et voix (texte dicté)
+    // doivent faire de même.
+    for (final (mode, texte, image) in [
+      ('texte ou voix', '4 caméras', null),
+      ('image', '', [0xFF, 0xD8, 0xFF, 0]),
+    ]) {
+      test('$mode : brouillon préparé, questions transmises', () async {
+        final ia = AssistantIa(_etat(), client: MockClient((_) async =>
+            _proforma(questions: ['Pour quel client ?', 'Quelle marque ?'])));
+        final p = await ia.proposerProforma(texte, image: image);
+        expect(p.lignes, hasLength(1));
+        // Le client a son propre champ dans « Compléter la proforma ».
+        expect(p.questions, ['Quelle marque ?']);
+      });
+    }
 
     test('questions de l\'IA reprises, au plus 5', () async {
       final ia = AssistantIa(_etat(), client: MockClient((_) async =>
@@ -231,5 +351,67 @@ void main() {
     expect(demandes[1], contains('Pour quel client est cette proforma ? → ${state.clients.first.name}'));
     expect(state.creating, isTrue);
     expect(state.modeleProforma!.clientId, state.clients.first.id);
+  });
+
+  // Retour du manager (03/12/2026) : sans réponse, l'IA doit quand même
+  // mettre des valeurs par défaut intelligentes (prix estimés, signalés).
+  test('prix estimé par l\'IA : signalé, sauf prix donné ou nul', () async {
+    final ia = AssistantIa(_etat(), client: MockClient((_) async => _proforma(lignes: [
+          {'designation': 'Caméra dôme', 'quantite': 4, 'prix_unitaire': 120000, 'prix_estime': true},
+          {'designation': 'Switch', 'quantite': 2, 'prix_unitaire': 35000, 'prix_estime': false},
+          {'designation': 'Divers', 'quantite': 1, 'prix_unitaire': 0, 'prix_estime': true},
+        ])));
+    final p = await ia.proposerProforma('4 caméras et 2 switch à 35000');
+    expect(p.prixEstimes, [0]);
+    final saisi = const ComplementIa(prix: {0: 110000}).appliquer(p, const []);
+    expect(saisi.prixEstimes, isEmpty, reason: 'un prix saisi par le manager n\'est plus une estimation');
+  });
+
+  testWidgets('prix estimés : proposés dans « Compléter », gardés par défaut', (tester) async {
+    final state = _etat();
+    var appels = 0;
+    AssistantIa.clientDeTest = MockClient((_) async {
+      appels++;
+      return _proforma(client: state.clients.first.name, lignes: [
+        {'designation': 'Caméra dôme', 'quantite': 4, 'prix_unitaire': 120000, 'prix_estime': true},
+      ]);
+    });
+    await _ouvrir(tester, state);
+    expect(find.text('PRIX ESTIMÉS'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '120000'), findsOneWidget);
+    await tester.tap(find.text('Appliquer'));
+    await tester.pumpAndSettle();
+    expect(appels, 1);
+    expect(state.modeleProforma!.lines.single.pu, 120000);
+  });
+
+  testWidgets('question de l\'IA : « Continuer sans répondre » ouvre la proforma avec ce qui est établi',
+      (tester) async {
+    final state = _etat();
+    var appels = 0;
+    AssistantIa.clientDeTest = MockClient((_) async {
+      appels++;
+      return _proforma(lignes: [], client: state.clients.first.name, questions: ['Quels articles ?']);
+    });
+    await _ouvrir(tester, state, texte: 'proforma pour ${state.clients.first.name}');
+    expect(find.text('Quels articles ?'), findsOneWidget);
+    await tester.tap(find.text('Continuer sans répondre'));
+    await tester.pumpAndSettle();
+
+    expect(appels, 1);
+    expect(state.creating, isTrue);
+    expect(state.modeleProforma!.clientId, state.clients.first.id);
+    expect(state.modeleProforma!.lines, isEmpty);
+  });
+
+  testWidgets('phrase au lieu du brouillon : « Continuer sans répondre » ouvre une proforma vierge',
+      (tester) async {
+    final state = _etat();
+    AssistantIa.clientDeTest = MockClient((_) async => _texte('Pour quel client ?'));
+    await _ouvrir(tester, state);
+    await tester.tap(find.text('Continuer sans répondre'));
+    await tester.pumpAndSettle();
+    expect(state.creating, isTrue);
+    expect(state.modeleProforma!.client, isEmpty);
   });
 }

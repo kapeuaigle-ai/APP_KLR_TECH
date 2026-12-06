@@ -53,17 +53,22 @@ class ReglagesAppareil {
     this.profil = '',
   });
 
-  /// Adresse et modèle renseignés (la clé est facultative : un serveur
-  /// installé en local n'en demande pas).
-  bool get iaConfiguree => iaAdresse.trim().isNotEmpty && iaModele.trim().isNotEmpty;
+  /// Adresse renseignée, avec une clé OU un modèle. Une clé suffit : sans
+  /// modèle, il est choisi automatiquement au premier envoi
+  /// (`ClientIa.assurerModele`). Un modèle sans clé : serveur installé en
+  /// local, qui n'en demande pas.
+  bool get iaConfiguree =>
+      iaAdresse.trim().isNotEmpty && (iaCle.trim().isNotEmpty || iaModele.trim().isNotEmpty);
 
-  /// Vrai quand une demande à l'IA peut partir.
-  bool get iaPrete => iaConfiguree && iaConsentement;
+  /// Vrai quand une demande à l'IA peut partir : l'un OU l'autre des deux
+  /// fournisseurs suffit (le seul réglé sert alors à tout).
+  bool get iaPrete => (iaConfiguree || iaImageConfiguree) && iaConsentement;
 
-  /// Un fournisseur distinct est choisi ET renseigné pour les images ;
-  /// sinon les images passent par le fournisseur principal.
+  /// Un fournisseur distinct est choisi ET renseigné (adresse, avec une clé
+  /// ou un modèle) pour les images ; sinon elles passent par le principal.
   bool get iaImageConfiguree =>
-      iaImageSepare && iaImageAdresse.trim().isNotEmpty && iaImageModele.trim().isNotEmpty;
+      iaImageSepare && iaImageAdresse.trim().isNotEmpty &&
+      (iaImageCleEffective.trim().isNotEmpty || iaImageModele.trim().isNotEmpty);
 
   /// Clé effective du fournisseur d'images (voir [iaImageCle]).
   String get iaImageCleEffective =>

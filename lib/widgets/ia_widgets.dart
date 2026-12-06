@@ -9,6 +9,7 @@ import '../core/catalogue.dart';
 import '../core/ia/assistant_ia.dart';
 import '../core/ia/client_ia.dart';
 import '../core/models.dart';
+import '../core/moteur_dictee.dart' show TranscrireAudio;
 import '../core/theme.dart';
 import '../core/utils.dart';
 import '../screens/projets_screen.dart' show ouvrirFormulaireProjet;
@@ -269,7 +270,9 @@ Future<void> ouvrirCreationIa(BuildContext context, CibleIa cible,
   if (ia == null) return;
   final saisie = await showDialog<SaisieIa>(
     context: context,
-    builder: (_) => _CreationIaDialog(cible: cible, mode: mode),
+    builder: (_) => _CreationIaDialog(
+        cible: cible, mode: mode,
+        transcrire: ia.peutTranscrire ? ia.transcrire : null),
   );
   if (saisie == null || !context.mounted) return;
   final state = context.read<AppState>();
@@ -277,6 +280,10 @@ Future<void> ouvrirCreationIa(BuildContext context, CibleIa cible,
   // Réponses du manager aux questions de l'IA, renvoyées avec la demande
   // d'origine à chaque nouvel essai.
   final precisions = <String>[];
+  // L'adresse du client n'est demandée qu'une fois ; celle saisie est
+  // gardée d'un tour à l'autre, même si l'IA ne la reprend pas.
+  var adresseProposee = false;
+  var adresseSaisie = '';
   for (var tour = 0; tour < 4; tour++) {
     if (!context.mounted) return;
     final texte = texteAvecPrecisions(saisie.texte, precisions);
@@ -290,6 +297,13 @@ Future<void> ouvrirCreationIa(BuildContext context, CibleIa cible,
       if (r.question != null) {
         final reponse = await _repondre(context, r.question!);
         if (reponse == null || !context.mounted) return;
+        if (reponse.isEmpty) {
+          // Sans réponse : la proforma s'ouvre avec ce que l'IA a pu établir.
+          _ouvrirProforma(context, state, r.brouillon as ProformaProposee? ??
+              const ProformaProposee(client: '', clientId: null, clientAdresse: '',
+                  objet: '', lignes: [], remarques: ''));
+          return;
+        }
         precisions.add('${r.question} → $reponse');
         continue;
       }
@@ -297,17 +311,25 @@ Future<void> ouvrirCreationIa(BuildContext context, CibleIa cible,
       final sansPrix = [for (var i = 0; i < p.lignes.length; i++) if (p.lignes[i].pu <= 0) i];
       final questions = dernier ? const <String>[] : p.questions;
       ComplementIa? c = const ComplementIa();
-      if (sansPrix.isNotEmpty || p.client.isEmpty || questions.isNotEmpty) {
+      final demanderAdresse = p.clientAdresse.isEmpty && !adresseProposee;
+      if (sansPrix.isNotEmpty || p.prixEstimes.isNotEmpty || p.client.isEmpty ||
+          demanderAdresse || questions.isNotEmpty) {
         c = await showDialog<ComplementIa>(
           context: context,
           builder: (_) => _CompleterDialog(
             titre: 'Compléter la proforma',
-            lignes: p.lignes, sansPrix: sansPrix,
-            demanderClient: p.client.isEmpty, questions: questions,
+            lignes: p.lignes, sansPrix: sansPrix, prixEstimes: p.prixEstimes,
+            demanderClient: p.client.isEmpty, demanderAdresse: demanderAdresse,
+            client: p.client, clients: state.clients, questions: questions,
           ),
         );
+        if (demanderAdresse) adresseProposee = true;
       }
       if (c == null || !context.mounted) return;
+      if (c.adresse.isNotEmpty) adresseSaisie = c.adresse;
+      if (c.adresse.isEmpty && adresseSaisie.isNotEmpty && p.clientAdresse.isEmpty) {
+        c = ComplementIa(prix: c.prix, client: c.client, adresse: adresseSaisie, reponses: c.reponses);
+      }
       if (c.reponses.isNotEmpty) {
         precisions.addAll(c.enPrecisions(p.lignes));
         continue;
@@ -322,6 +344,13 @@ Future<void> ouvrirCreationIa(BuildContext context, CibleIa cible,
     if (r.question != null) {
       final reponse = await _repondre(context, r.question!);
       if (reponse == null || !context.mounted) return;
+      if (reponse.isEmpty) {
+        // Sans réponse : la boîte « Nouveau projet » s'ouvre avec ce que
+        // l'IA a pu établir.
+        final cree = await ouvrirFormulaireProjet(context, state, brouillon: r.brouillon as ProjetPropose?);
+        if (cree != null && state.screen != NavScreen.projets) state.navigate(NavScreen.projets);
+        return;
+      }
       precisions.add('${r.question} → $reponse');
       continue;
     }
@@ -348,11 +377,12 @@ String texteAvecPrecisions(String texte, List<String> precisions) => precisions.
     ? texte
     : '${texte.trim()}\n\nPrécisions données par le manager :\n${precisions.join('\n')}'.trim();
 
-Future<({T? valeur, String? question})> _ouQuestion<T>(Future<T> Function() tache) async {
+Future<({T? valeur, String? question, Object? brouillon})> _ouQuestion<T>(
+    Future<T> Function() tache) async {
   try {
-    return (valeur: await tache(), question: null);
+    return (valeur: await tache(), question: null, brouillon: null);
   } on IaQuestion catch (q) {
-    return (valeur: null, question: q.message);
+    return (valeur: null, question: q.message, brouillon: q.brouillon);
   }
 }
 
@@ -363,8 +393,10 @@ void _ouvrirProforma(BuildContext context, AppState state, ProformaProposee p) {
     montant: 0, statut: 'cours', lines: p.lignes,
   ));
   final aZero = p.lignes.where((l) => l.pu <= 0).length;
+  final estimes = p.prixEstimes.length;
   final avis = [
     if (aZero > 0) '$aZero ligne${aZero > 1 ? 's' : ''} encore à 0 FCFA',
+    if (estimes > 0) '$estimes prix estimé${estimes > 1 ? 's' : ''} par l\'IA, à vérifier',
     if (p.clientId == null && p.client.isNotEmpty) 'client « ${p.client} » inconnu',
     if (p.remarques.isNotEmpty) p.remarques,
   ].join(' · ');
@@ -373,7 +405,8 @@ void _ouvrirProforma(BuildContext context, AppState state, ProformaProposee p) {
 }
 
 /// Question libre de l'IA (elle n'a rien pu préparer sans réponse).
-/// Renvoie la réponse, ou `null` si le manager abandonne.
+/// Renvoie la réponse, `''` pour continuer sans répondre (la réponse n'est
+/// jamais obligatoire), ou `null` si le manager abandonne.
 Future<String?> _repondre(BuildContext context, String question) async {
   final ctrl = TextEditingController();
   final r = await showDialog<String>(
@@ -406,6 +439,11 @@ Future<String?> _repondre(BuildContext context, String question) async {
           onPressed: () => Navigator.of(ctx).pop(),
           child: Text('Annuler', style: GoogleFonts.dmSans(fontSize: 13, color: AppColors.text2)),
         ),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(''),
+          child: Text('Continuer sans répondre', style: GoogleFonts.dmSans(
+              fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text1)),
+        ),
         PrimaryBtn(
           label: 'Répondre', icon: Icons.send_rounded,
           onTap: ctrl.text.trim().isEmpty ? null : () => Navigator.of(ctx).pop(ctrl.text.trim()),
@@ -434,10 +472,14 @@ class ComplementIa {
   /// Indice de ligne → prix unitaire saisi.
   final Map<int, double> prix;
   final String client;
+  /// Adresse du client saisie par le manager (vide = celle du brouillon, ou
+  /// celle de la fiche du client).
+  final String adresse;
   /// Question → réponse (seulement les réponses données). Non vide = l'IA
   /// refait le brouillon avec ces réponses.
   final Map<String, String> reponses;
-  const ComplementIa({this.prix = const {}, this.client = '', this.reponses = const {}});
+  const ComplementIa(
+      {this.prix = const {}, this.client = '', this.adresse = '', this.reponses = const {}});
 
   /// Les compléments sous forme de précisions pour un nouvel essai de l'IA.
   List<String> enPrecisions(List<LineItem> lignes) => [
@@ -445,6 +487,7 @@ class ComplementIa {
           if (e.key < lignes.length)
             'Prix unitaire de « ${lignes[e.key].designation} » : ${e.value.round()} FCFA',
         if (client.isNotEmpty) 'Client : $client',
+        if (adresse.isNotEmpty) 'Adresse du client : $adresse',
         for (final e in reponses.entries) '${e.key} → ${e.value}',
       ];
 
@@ -461,48 +504,67 @@ class ComplementIa {
       final connu = clients.where((c) => Catalogue.normaliser(c.name) == Catalogue.normaliser(client)).firstOrNull;
       nom = connu?.name ?? client;
       clientId = connu?.id;
-      adresse = connu?.address ?? adresse;
+      adresse = (connu?.address ?? '').isNotEmpty ? connu!.address : adresse;
     }
+    if (this.adresse.isNotEmpty) adresse = this.adresse;
     return ProformaProposee(
       client: nom, clientId: clientId, clientAdresse: adresse, objet: p.objet,
       lignes: lignes, remarques: p.remarques, questions: p.questions,
+      // Un prix saisi par le manager n'est plus une estimation.
+      prixEstimes: [for (final i in p.prixEstimes) if (!prix.containsKey(i)) i],
     );
   }
 }
 
-/// Étape « Compléter » : prix manquants, client absent, questions de l'IA.
-/// Rien n'est obligatoire : « Garder les valeurs par défaut » ouvre le
-/// brouillon tel quel (prix à 0), à corriger ensuite dans le formulaire.
+/// Étape « Compléter » : prix manquants ou estimés, client absent, questions
+/// de l'IA. Rien n'est obligatoire : « Garder les valeurs par défaut » ouvre
+/// le brouillon avec les valeurs retenues par l'IA, à corriger ensuite dans
+/// le formulaire.
 class _CompleterDialog extends StatefulWidget {
   final String titre;
   final List<LineItem> lignes;
   final List<int> sansPrix;
+  final List<int> prixEstimes;
   final bool demanderClient;
+  final bool demanderAdresse;
+  /// Nom du client retenu par l'IA (vide s'il est à saisir).
+  final String client;
+  /// Clients connus : l'adresse d'un client choisi par son nom est reprise
+  /// de sa fiche, sans la redemander.
+  final List<Client> clients;
   final List<String> questions;
   const _CompleterDialog({
     required this.titre, this.lignes = const [], this.sansPrix = const [],
-    this.demanderClient = false, this.questions = const [],
+    this.prixEstimes = const [], this.demanderClient = false, this.demanderAdresse = false,
+    this.client = '', this.clients = const [], this.questions = const [],
   });
   @override
   State<_CompleterDialog> createState() => _CompleterDialogState();
 }
 
 class _CompleterDialogState extends State<_CompleterDialog> {
-  late final _prix = {for (final i in widget.sansPrix) i: TextEditingController()};
+  // Prix estimés : préremplis avec l'estimation, modifiables.
+  late final _aRevoir = [...widget.sansPrix, ...widget.prixEstimes.where((i) => !widget.sansPrix.contains(i))]
+    ..sort();
+  late final _prix = {
+    for (final i in _aRevoir)
+      i: TextEditingController(text: widget.prixEstimes.contains(i) ? widget.lignes[i].pu.round().toString() : ''),
+  };
   final _client = TextEditingController();
+  final _adresse = TextEditingController();
   late final _reponses = [for (final _ in widget.questions) TextEditingController()];
 
   @override
   void initState() {
     super.initState();
-    for (final c in [..._prix.values, _client, ..._reponses]) {
+    for (final c in [..._prix.values, _client, _adresse, ..._reponses]) {
       c.addListener(() => setState(() {}));
     }
   }
 
   @override
   void dispose() {
-    for (final c in [..._prix.values, _client, ..._reponses]) {
+    for (final c in [..._prix.values, _client, _adresse, ..._reponses]) {
       c.dispose();
     }
     super.dispose();
@@ -510,13 +572,27 @@ class _CompleterDialogState extends State<_CompleterDialog> {
 
   bool get _repondu => _reponses.any((c) => c.text.trim().isNotEmpty);
 
+  /// Client connu dont le nom vient d'être saisi : son adresse est reprise
+  /// de sa fiche, le champ Adresse devient inutile.
+  Client? get _clientConnu {
+    final nom = Catalogue.normaliser(_client.text);
+    if (nom.isEmpty) return null;
+    return widget.clients.where((c) => Catalogue.normaliser(c.name) == nom).firstOrNull;
+  }
+
+  bool get _champAdresse =>
+      widget.demanderAdresse && (_clientConnu?.address ?? '').isEmpty;
+
   ComplementIa _resultat() => ComplementIa(
         prix: {
           for (final e in _prix.entries)
-            if ((double.tryParse(e.value.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0) > 0)
+            // Une estimation laissée telle quelle n'est pas un prix du manager.
+            if ((double.tryParse(e.value.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0) > 0 &&
+                double.parse(e.value.text.replaceAll(RegExp(r'[^0-9]'), '')) != widget.lignes[e.key].pu)
               e.key: double.parse(e.value.text.replaceAll(RegExp(r'[^0-9]'), '')),
         },
         client: _client.text.trim(),
+        adresse: _champAdresse ? _adresse.text.trim() : '',
         reponses: {
           for (var i = 0; i < widget.questions.length; i++)
             if (_reponses[i].text.trim().isNotEmpty) widget.questions[i]: _reponses[i].text.trim(),
@@ -540,16 +616,18 @@ class _CompleterDialogState extends State<_CompleterDialog> {
         width: dialogWidth(context, 480),
         child: SingleChildScrollView(child: Column(
             mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text("L'IA a préparé un brouillon, mais certaines informations manquent. "
-              'Renseignez ce que vous savez ; le reste garde sa valeur par défaut '
-              '(prix à 0, à corriger ensuite).',
+          Text("L'IA a préparé un brouillon et a mis des valeurs par défaut là où "
+              'des informations manquaient. Corrigez ce que vous savez ; le reste '
+              'garde la valeur proposée.',
               style: GoogleFonts.dmSans(fontSize: 12.5, color: AppColors.text2, height: 1.45)),
-          if (widget.sansPrix.isNotEmpty) ...[
+          if (_aRevoir.isNotEmpty) ...[
             const SizedBox(height: 16),
-            Text('PRIX MANQUANTS', style: AppTheme.label),
+            Text(widget.sansPrix.isEmpty ? 'PRIX ESTIMÉS' : widget.prixEstimes.isEmpty
+                ? 'PRIX MANQUANTS' : 'PRIX MANQUANTS OU ESTIMÉS', style: AppTheme.label),
             const SizedBox(height: 8),
-            for (final i in widget.sansPrix) ...[
-              _libelle('${widget.lignes[i].designation} × ${widget.lignes[i].qte}'),
+            for (final i in _aRevoir) ...[
+              _libelle('${widget.lignes[i].designation} × ${widget.lignes[i].qte}'
+                  '${widget.prixEstimes.contains(i) ? ' — estimé par l\'IA' : ''}'),
               TextField(
                 controller: _prix[i],
                 keyboardType: TextInputType.number,
@@ -560,12 +638,22 @@ class _CompleterDialogState extends State<_CompleterDialog> {
               const SizedBox(height: 10),
             ],
           ],
-          if (widget.demanderClient) ...[
+          if (widget.demanderClient || widget.demanderAdresse) ...[
             const SizedBox(height: 10),
             Text('CLIENT', style: AppTheme.label),
             const SizedBox(height: 8),
-            TextField(controller: _client, style: style, decoration: _decoChamp('Nom du client')),
-            const SizedBox(height: 10),
+            if (widget.demanderClient) ...[
+              TextField(controller: _client, style: style, decoration: _decoChamp('Nom du client')),
+              const SizedBox(height: 10),
+            ] else
+              _libelle(widget.client),
+            if (_champAdresse) ...[
+              TextField(
+                controller: _adresse, style: style, minLines: 1, maxLines: 2,
+                decoration: _decoChamp('Adresse du client (ville, commune, quartier…)'),
+              ),
+              const SizedBox(height: 10),
+            ],
           ],
           if (widget.questions.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -618,7 +706,9 @@ void _avisIa(BuildContext context, String texte) {
 class _CreationIaDialog extends StatefulWidget {
   final CibleIa cible;
   final ModeSaisieIa mode;
-  const _CreationIaDialog({required this.cible, required this.mode});
+  /// Transcription de la dictée par le fournisseur d'IA, s'il le permet.
+  final TranscrireAudio? transcrire;
+  const _CreationIaDialog({required this.cible, required this.mode, this.transcrire});
   @override
   State<_CreationIaDialog> createState() => _CreationIaDialogState();
 }
@@ -714,7 +804,7 @@ class _CreationIaDialogState extends State<_CreationIaDialog> {
           ]),
           const SizedBox(height: 14),
           if (_mode == ModeSaisieIa.voix) ...[
-            DicteeVocale(controller: _texte),
+            DicteeVocale(controller: _texte, transcrire: widget.transcrire),
             const SizedBox(height: 10),
             Text('Texte reconnu, modifiable :', style: GoogleFonts.dmSans(
                 fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.text2)),

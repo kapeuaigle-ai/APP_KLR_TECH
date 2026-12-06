@@ -23,10 +23,13 @@ class ProformaProposee {
   /// Informations à demander au manager. Les prix inconnus n'y figurent
   /// pas : une ligne à 0 FCFA les signale déjà.
   final List<String> questions;
+  /// Indices des lignes dont le prix est une estimation de l'IA (ni dans la
+  /// demande ni dans le catalogue) : à vérifier par le manager.
+  final List<int> prixEstimes;
   const ProformaProposee({
     required this.client, required this.clientId, required this.clientAdresse,
     required this.objet, required this.lignes, required this.remarques,
-    this.questions = const [],
+    this.questions = const [], this.prixEstimes = const [],
   });
 }
 
@@ -85,21 +88,27 @@ class NoteProposee {
 /// manager valide. Aucune de ces fonctions n'écrit dans les données — même
 /// les questions passent par des outils en lecture seule.
 class AssistantIa {
-  AssistantIa(this.state, {http.Client? client})
-      : api = ClientIa(
-          adresse: state.appareil.iaAdresse,
-          cle: state.appareil.iaCle,
-          modele: state.appareil.iaModele,
-          client: client ?? clientDeTest,
-        ),
-        apiImage = state.appareil.iaImageConfiguree
-            ? ClientIa(
-                adresse: state.appareil.iaImageAdresse,
-                cle: state.appareil.iaImageCleEffective,
-                modele: state.appareil.iaImageModele,
-                client: client ?? clientDeTest,
-              )
-            : null;
+  factory AssistantIa(AppState state, {http.Client? client}) {
+    final a = state.appareil;
+    final http0 = client ?? clientDeTest;
+    // Un modèle choisi automatiquement (champ Modèle laissé vide) est gardé
+    // dans les réglages : le choix n'est fait qu'une fois.
+    ClientIa principal() => ClientIa(
+          adresse: a.iaAdresse, cle: a.iaCle, modele: a.iaModele, client: http0,
+          surModeleChoisi: (m) => state.majReglagesAppareil(state.appareil.copie()..iaModele = m),
+        );
+    ClientIa images() => ClientIa(
+          adresse: a.iaImageAdresse, cle: a.iaImageCleEffective, modele: a.iaImageModele,
+          client: http0,
+          surModeleChoisi: (m) => state.majReglagesAppareil(state.appareil.copie()..iaImageModele = m),
+        );
+    final apiImage = a.iaImageConfiguree ? images() : null;
+    // Seul le fournisseur des images est réglé : il sert aussi au texte.
+    final api = !a.iaConfiguree && apiImage != null ? apiImage : principal();
+    return AssistantIa._(state, api, apiImage);
+  }
+
+  AssistantIa._(this.state, this.api, this.apiImage);
 
   /// Réservé aux tests : client HTTP simulé utilisé par les écrans, qui
   /// construisent l'assistant eux-mêmes. Toujours `null` dans l'application.
@@ -112,6 +121,134 @@ class AssistantIa {
   final ClientIa? apiImage;
 
   String get _entreprise => state.settings.company;
+
+  // ── 0. Dictée : la voix transcrite par le fournisseur (Whisper) ──
+  /// Fournisseur qui sait transcrire la voix, ou `null`.
+  ClientIa? get _transcripteur => api.transcriptionPossible
+      ? api
+      : (apiImage != null && apiImage!.transcriptionPossible ? apiImage : null);
+
+  bool get peutTranscrire => _transcripteur != null;
+
+  /// Texte de la dictée enregistrée dans [audio], en deux temps :
+  /// 1. Whisper transcrit la voix, guidé par le vocabulaire de l'entreprise ;
+  /// 2. le modèle de langage relit cette transcription avec la liste
+  ///    COMPLÈTE des clients et des articles, et corrige les mots mal
+  ///    entendus, les noms propres et les nombres (voir [corrigerDictee]).
+  /// Si la relecture échoue, la transcription de Whisper est rendue telle
+  /// quelle : la dictée n'est jamais perdue.
+  Future<String> transcrire(List<int> audio, String nomFichier) async {
+    final t = _transcripteur;
+    if (t == null) {
+      throw const IaException("Le fournisseur d'IA choisi ne transcrit pas la voix.");
+    }
+    final brut = await t.transcrire(audio, nomFichier: nomFichier, consigne: vocabulaireDictee());
+    if (brut.isEmpty) return brut;
+    try {
+      return await corrigerDictee(brut).timeout(const Duration(seconds: 20));
+    } catch (_) {
+      return brut;
+    }
+  }
+
+  /// Noms des clients, les plus actifs (le plus de documents) d'abord.
+  List<String> _clientsParActivite() {
+    final compte = <String, int>{};
+    for (final docs in state.documents.values) {
+      for (final d in docs) {
+        final n = Catalogue.normaliser(d.client);
+        compte[n] = (compte[n] ?? 0) + 1;
+      }
+    }
+    final noms = state.clients.map((c) => c.name.trim()).where((n) => n.isNotEmpty).toList();
+    final rang = {for (var i = 0; i < noms.length; i++) noms[i]: i};
+    noms.sort((a, b) {
+      final c = (compte[Catalogue.normaliser(b)] ?? 0)
+          .compareTo(compte[Catalogue.normaliser(a)] ?? 0);
+      return c != 0 ? c : rang[a]!.compareTo(rang[b]!);
+    });
+    return noms;
+  }
+
+  static String _jusqua(Iterable<String> noms, int longueur) {
+    final liste = StringBuffer();
+    for (final n in noms) {
+      if (liste.length + n.length + 2 > longueur) break;
+      liste.write(liste.isEmpty ? n : ', $n');
+    }
+    return liste.toString();
+  }
+
+  /// Consigne de Whisper. Il la lit comme le DÉBUT du texte : elle est donc
+  /// rédigée comme une dictée bien transcrite (chiffres, ponctuation), suivie
+  /// des noms propres attendus. Whisper n'en lit qu'environ 224 jetons, d'où
+  /// la longueur bornée (les listes complètes servent à [corrigerDictee]).
+  String vocabulaireDictee() {
+    final consigne = StringBuffer(
+        'Dictée pour $_entreprise, en Côte d\'Ivoire : proforma, facture, bon de livraison. '
+        'Exemple : 10 ordinateurs portables à 400 000 F CFA l\'unité, livraison sous 7 jours.');
+    final clients = _jusqua(_clientsParActivite(), 280);
+    if (clients.isNotEmpty) consigne.write(' Clients : $clients.');
+    final articles = _jusqua(
+        Catalogue.depuis(state.documents).map((a) => a.designation.trim()).where((n) => n.isNotEmpty),
+        200);
+    if (articles.isNotEmpty) consigne.write(' Articles : $articles.');
+    return consigne.toString();
+  }
+
+  /// Relit la transcription [brut] de Whisper et corrige ses erreurs de
+  /// reconnaissance, sans reformuler. Une réponse vide ou trop différente
+  /// (l'IA aurait réécrit ou résumé) est écartée au profit de [brut].
+  Future<String> corrigerDictee(String brut) async {
+    final clients = _clientsParActivite().take(300).join(' | ');
+    final articles = Catalogue.depuis(state.documents)
+        .take(300)
+        .map((a) => a.designation.trim())
+        .where((n) => n.isNotEmpty)
+        .join(' | ');
+    final rep = await api.envoyer(
+      temperature: 0,
+      system: 'Tu relis la transcription automatique d\'une dictée vocale du manager de '
+          '$_entreprise (Côte d\'Ivoire) : description d\'une proforma, d\'une facture, '
+          'd\'un bon de livraison ou d\'une note. La reconnaissance vocale fait des erreurs ; '
+          'corrige UNIQUEMENT celles-ci :\n'
+          '- mots mal entendus, qui n\'ont pas de sens dans le contexte (remplace-les par '
+          'le mot qui se prononce de façon proche et qui a du sens) ;\n'
+          '- noms de clients et d\'articles : quand un mot se prononce comme un nom des '
+          'listes fournies, écris-le exactement comme dans la liste ;\n'
+          '- TOUS les nombres (quantités, prix, montants, délais, dates) s\'écrivent en '
+          'chiffres, avec une espace entre les milliers : « dix ordinateurs » devient '
+          '« 10 ordinateurs », « quatre cent mille francs » devient « 400 000 francs », '
+          '« trente jours » devient « 30 jours » ;\n'
+          '- ponctuation et majuscules.\n'
+          'Ne reformule pas, ne résume pas, ne complète pas : garde les mêmes mots, dans le '
+          'même ordre, sans rien ajouter ni retirer. Si un passage reste incompréhensible, '
+          'laisse-le tel quel. Réponds uniquement par le texte corrigé, sans guillemets ni '
+          'commentaire.',
+      messages: [
+        {
+          'role': 'user',
+          'content': 'Clients connus : ${clients.isEmpty ? '(aucun)' : clients}\n'
+              'Articles déjà vendus : ${articles.isEmpty ? '(aucun)' : articles}\n\n'
+              'Transcription à corriger :\n$brut',
+        },
+      ],
+    );
+    return garderCorrection(brut, ClientIa.texte(rep));
+  }
+
+  /// [corrige] si c'est bien une relecture de [brut], sinon [brut].
+  static String garderCorrection(String brut, String corrige) {
+    var t = corrige.trim();
+    // Guillemets ou balises ajoutés autour du texte malgré la consigne.
+    t = t.replaceFirst(RegExp(r'^(transcription corrigée\s*:\s*)', caseSensitive: false), '');
+    final guillemets = RegExp(r'^[«"“]\s*([\s\S]*?)\s*[»"”]$').firstMatch(t);
+    if (guillemets != null) t = guillemets.group(1)!.trim();
+    if (t.isEmpty) return brut;
+    final rapport = t.length / brut.length;
+    if (rapport < 0.7 || rapport > 1.4) return brut;
+    return t;
+  }
 
   // ── 1. Proforma à partir d'un texte (tapé ou dicté) ou d'une image ──
   /// [texte] : la description du manager, tapée ou dictée. [image] : photo
@@ -147,24 +284,42 @@ class AssistantIa {
           'taxe, sans décimales. La demande vient d\'un texte tapé ou dicté '
           '(parfois sans ponctuation), ou d\'une image : bon de commande, '
           'liste manuscrite, devis, capture de message. Règles :\n'
-          '- Ne refuse JAMAIS faute d\'information : prépare toujours le '
-          'brouillon avec ce que tu as, en mettant les valeurs par défaut '
-          '(prix 0, quantité 1, client vide), et liste ce qui manque dans '
-          '« questions ». Le manager complétera.\n'
-          '- Une ligne par article ou prestation demandé, quantité entière.\n'
+          '- Ne refuse JAMAIS faute d\'information : prépare toujours un '
+          'brouillon complet et utilisable tel quel. Pour chaque information '
+          'manquante, mets la valeur la plus vraisemblable (voir ci-dessous) '
+          'ET pose la question dans « questions ». Le manager peut ne pas '
+          'répondre : le brouillon doit alors rester sensé.\n'
+          '- Lignes : une par article ou prestation demandé. Si la demande '
+          'nomme un type de travaux sans détailler (« installer la '
+          'vidéosurveillance »), propose les lignes habituelles pour ce '
+          'travail (matériel, accessoires, main-d\'œuvre), en t\'appuyant de '
+          'préférence sur les articles du catalogue.\n'
+          '- Quantité (entière) : celle demandée ; sinon une quantité cohérente '
+          'avec le reste de la demande (un enregistreur pour les caméras, une '
+          'pose forfaitaire, le câble en rapport avec le nombre de points…) ; '
+          'sinon 1.\n'
           '- Prix unitaire : celui écrit dans la demande ou sur le document '
           's\'il y figure ; sinon celui du catalogue si l\'article y figure '
-          '(même formulé autrement) ; sinon 0. N\'invente jamais de prix.\n'
+          '(même formulé autrement) ou celui d\'un article très proche du '
+          'catalogue ; sinon une estimation du prix courant en Côte d\'Ivoire, '
+          'arrondie, avec « prix_estime » à true. « prix_estime » est false '
+          'pour un prix donné ou repris du catalogue. 0 seulement si aucune '
+          'estimation raisonnable n\'est possible.\n'
           '- Client : reprends exactement le nom d\'un client connu s\'il '
-          'correspond, sinon le nom tel que donné, sinon une chaîne vide. '
-          'Adresse du client : celle donnée ou lisible, sinon chaîne vide.\n'
-          '- Objet : une courte phrase.\n'
+          'correspond, sinon le nom tel que donné, sinon une chaîne vide '
+          '(ne devine jamais un client). Adresse du client : celle donnée ou '
+          'lisible, sinon chaîne vide.\n'
+          '- Objet : une courte phrase, déduite de la demande.\n'
           '- Questions : au plus 5 questions courtes au manager, une par '
-          'information manquante ou ambiguë (client, quantité, détail d\'un '
-          'article…). Ne pose AUCUNE question sur les prix : un prix à 0 '
-          'suffit à le signaler. Liste vide si rien ne manque.\n'
-          '- Remarques : ce que le manager doit vérifier (quantité supposée, '
-          'passage illisible). Chaîne vide si rien.',
+          'information manquante ou supposée (quantité, marque ou modèle, '
+          'détail d\'un article, délai…), en citant la valeur retenue par '
+          'défaut, par exemple « Combien de caméras ? (4 retenues) ». Chaque '
+          'question porte sur une information DIFFÉRENTE. Aucune question sur '
+          'le nom ni l\'adresse du client (l\'application les demande elle-même), '
+          'ni sur un prix (un prix estimé est déjà signalé). Liste vide si rien '
+          'ne manque.\n'
+          '- Remarques : ce que le manager doit vérifier (lignes ou quantités '
+          'supposées, passage illisible). Chaîne vide si rien.',
       messages: [
         {
           'role': 'user',
@@ -190,8 +345,9 @@ class AssistantIa {
                 'designation': {'type': 'string'},
                 'quantite': {'type': 'integer'},
                 'prix_unitaire': {'type': 'number'},
+                'prix_estime': {'type': 'boolean'},
               },
-              'required': ['designation', 'quantite', 'prix_unitaire'],
+              'required': ['designation', 'quantite', 'prix_unitaire', 'prix_estime'],
               'additionalProperties': false,
             },
           },
@@ -206,30 +362,22 @@ class AssistantIa {
     final nom = (j['client'] as String? ?? '').trim();
     final client = _clientConnu(nom);
     final lignes = <LineItem>[];
+    final estimes = <int>[];
     for (final l in (j['lignes'] as List? ?? const [])) {
       if (l is! Map) continue;
       final designation = (l['designation'] as String? ?? '').trim();
       if (designation.isEmpty) continue;
       final qte = (l['quantite'] as num? ?? 1).round();
       final pu = (l['prix_unitaire'] as num? ?? 0).toDouble();
+      if (pu > 0 && l['prix_estime'] == true) estimes.add(lignes.length);
       lignes.add(LineItem(
         ref: (lignes.length + 1).toString().padLeft(2, '0'),
         designation: designation, qte: qte < 1 ? 1 : qte, pu: pu < 0 ? 0 : pu.roundToDouble(),
       ));
     }
     final questions = _questions(j);
-    if (lignes.isEmpty) {
-      // Rien à mettre dans la proforma : on demande au lieu d'échouer.
-      throw IaQuestion(questions.isNotEmpty
-          ? questions.join('\n')
-          : image == null
-              ? 'Quels articles ou prestations faut-il mettre dans la proforma '
-                '(désignation, quantité, et prix si vous le connaissez) ?'
-              : "Je n'ai reconnu aucun article sur l'image. Quels articles faut-il "
-                'mettre dans la proforma (désignation, quantité, prix) ?');
-    }
     final adresseLue = (j['adresse_client'] as String? ?? '').trim();
-    return ProformaProposee(
+    final proposee = ProformaProposee(
       client: client?.name ?? nom,
       clientId: client?.id,
       // L'adresse enregistrée du client prime sur celle que l'IA a lue.
@@ -237,8 +385,26 @@ class AssistantIa {
       objet: (j['objet'] as String? ?? '').trim(),
       lignes: lignes,
       remarques: (j['remarques'] as String? ?? '').trim(),
-      questions: questions,
+      // Le nom et l'adresse du client ont leurs propres champs dans
+      // « Compléter la proforma » : les questions de l'IA à leur sujet les
+      // feraient demander deux fois.
+      questions: questionsHorsClient(questions),
+      prixEstimes: estimes,
     );
+    if (lignes.isEmpty) {
+      // Rien à mettre dans la proforma : on demande au lieu d'échouer, en
+      // gardant le client et l'objet si le manager ne veut pas répondre.
+      throw IaQuestion(
+          questions.isNotEmpty
+              ? questions.join('\n')
+              : image == null
+                  ? 'Quels articles ou prestations faut-il mettre dans la proforma '
+                    '(désignation, quantité, et prix si vous le connaissez) ?'
+                  : "Je n'ai reconnu aucun article sur l'image. Quels articles faut-il "
+                    'mettre dans la proforma (désignation, quantité, prix) ?',
+          brouillon: proposee);
+    }
+    return proposee;
   }
 
   /// Envoi commun aux fonctions qui peuvent joindre une image : un refus
@@ -276,6 +442,32 @@ class AssistantIa {
     }
   }
 
+  /// [questions] sans celles qui demandent le nom ou l'adresse du client
+  /// (« Pour quel client ? », « Quelle est l'adresse du client ? »…), ni les
+  /// doublons.
+  static List<String> questionsHorsClient(List<String> questions) {
+    // Limites de mot tenant compte des lettres accentuées (`\b` de Dart ne
+    // connaît que l'ASCII).
+    const d = r"(?<![\p{L}\p{N}])";
+    const f = r"(?![\p{L}\p{N}])";
+    RegExp motif(String m) => RegExp(m, caseSensitive: false, unicode: true);
+    final surLeClient = [
+      motif("$d(nom|adresse|identité|raison sociale|coordonnées|localisation|situé|situe|"
+          "domicilié|siège)$f.{0,40}${d}client"),
+      motif("${d}client$f.{0,25}$d(nom|adresse|s'appelle|appelé|situé|où)$f"),
+      motif("$d(quel|quelle|quels)\\s+(est\\s+(le|la|l')\\s*)?(client|société|entreprise|destinataire)$f"),
+      motif("$d(pour|à|a)\\s+qui$f"),
+      motif("${d}pour\\s+(quel|quelle)\\s+(client|société|entreprise)$f"),
+      motif(r"^\s*(client|adresse)\s*[?:(]"),
+      motif("${d}adresse$f"),
+    ];
+    final vues = <String>{};
+    return [
+      for (final q in questions)
+        if (!surLeClient.any((r) => r.hasMatch(q)) && vues.add(Catalogue.normaliser(q))) q,
+    ];
+  }
+
   static List<String> _questions(Map<String, dynamic> j) => [
         for (final q in (j['questions'] as List? ?? const []))
           if (q is String && q.trim().isNotEmpty) q.trim(),
@@ -307,26 +499,34 @@ class AssistantIa {
           'd\'Ivoire). La description vient d\'un texte tapé ou dicté, ou '
           'd\'une image (cahier des charges, bon de commande, planning, notes). '
           'Règles :\n'
-          '- Ne refuse JAMAIS faute d\'information : prépare toujours la fiche '
-          'avec ce que tu as et des valeurs par défaut, et liste ce qui manque '
-          'dans « questions ». Le manager complétera.\n'
+          '- Ne refuse JAMAIS faute d\'information : prépare toujours une '
+          'fiche complète et utilisable telle quelle. Pour chaque information '
+          'manquante, mets la valeur la plus vraisemblable ET pose la question '
+          'dans « questions ». Le manager peut ne pas répondre : la fiche doit '
+          'alors rester sensée.\n'
           '- Nom : court et parlant, par exemple « Vidéosurveillance — Groupe Alpha ».\n'
           '- Client : reprends exactement le nom d\'un client connu s\'il '
           'correspond, sinon le nom tel que donné ; chaîne vide pour un projet interne.\n'
           '- Type : de préférence un type déjà utilisé s\'il convient, sinon une courte étiquette.\n'
           '- Dates au format AAAA-MM-JJ. Début : celui indiqué, sinon la date '
           'du jour. Fin prévue : celle indiquée ou déduite d\'une durée '
-          '(« en trois semaines »), sinon chaîne vide.\n'
+          '(« en trois semaines ») ; sinon une durée habituelle pour ce type '
+          'de travaux et cette ampleur, comptée depuis le début.\n'
           '- Mode d\'avancement : « jalons » si des étapes datées ou nommées '
           'sont décrites, « duree » pour une prestation qui court sur une '
           'période (maintenance, location), « quantites » pour une livraison '
           'ou installation de matériel, « manuel » seulement si rien d\'autre ne convient.\n'
           '- Jalons : les étapes décrites, dans l\'ordre, avec leur date prévue '
-          '(AAAA-MM-JJ, ou chaîne vide si inconnue). N\'en invente pas.\n'
+          '(AAAA-MM-JJ). Si aucune étape n\'est décrite pour un travail qui en '
+          'comporte habituellement (installation, câblage, déploiement…), '
+          'propose les étapes usuelles de ce travail, réparties entre le début '
+          'et la fin prévue (le mode d\'avancement suit la règle ci-dessus).\n'
           '- Questions : au plus 5 questions courtes au manager sur ce qui '
-          'manque ou reste ambigu (dates, client, étapes). Liste vide si rien.\n'
-          '- Remarques : ce que le manager doit vérifier (dates supposées, '
-          'client nouveau, passage illisible). Chaîne vide si rien.',
+          'manque ou a été supposé (dates, client, étapes), en citant la '
+          'valeur retenue, par exemple « Date de fin ? (20/12 retenue) ». '
+          'Liste vide si rien.\n'
+          '- Remarques : ce que le manager doit vérifier (dates ou étapes '
+          'supposées, client nouveau, passage illisible). Chaîne vide si rien.',
       messages: [
         {
           'role': 'user',
@@ -369,11 +569,6 @@ class AssistantIa {
     final j = _lire(rep);
     final questions = _questions(j);
     final nom = (j['nom'] as String? ?? '').trim();
-    if (nom.isEmpty) {
-      throw IaQuestion(questions.isNotEmpty
-          ? questions.join('\n')
-          : 'De quel projet s\'agit-il : ce qu\'il faut réaliser, pour quel client, et quand ?');
-    }
     final nomClient = (j['client'] as String? ?? '').trim();
     final client = _clientConnu(nomClient);
 
@@ -403,7 +598,7 @@ class AssistantIa {
         'Client « $nomClient » absent de vos clients : projet enregistré comme interne, '
             'ajoutez d\'abord le client pour l\'y rattacher.',
     ].where((r) => r.isNotEmpty).join(' ');
-    return ProjetPropose(
+    final propose = ProjetPropose(
       nom: nom,
       type: (j['type'] as String? ?? '').trim(),
       clientId: client?.id,
@@ -416,6 +611,14 @@ class AssistantIa {
       remarques: remarques,
       questions: questions,
     );
+    if (nom.isEmpty) {
+      throw IaQuestion(
+          questions.isNotEmpty
+              ? questions.join('\n')
+              : 'De quel projet s\'agit-il : ce qu\'il faut réaliser, pour quel client, et quand ?',
+          brouillon: propose);
+    }
+    return propose;
   }
 
   Client? _clientConnu(String nom) {

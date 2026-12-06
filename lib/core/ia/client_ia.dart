@@ -17,10 +17,20 @@ class IaRequeteRefusee extends IaException {
   const IaRequeteRefusee(super.message, this.detail);
 }
 
+/// Le modèle demandé ne répond pas : saturé, retiré par le fournisseur ou
+/// trop lent. Un autre modèle du même fournisseur peut, lui, répondre
+/// (voir `ClientIa.envoyer`).
+class IaModeleIndisponible extends IaException {
+  const IaModeleIndisponible(super.message);
+}
+
 /// L'IA a besoin d'une précision du manager avant de pouvoir proposer quoi
-/// que ce soit : [message] est sa question.
+/// que ce soit : [message] est sa question. [brouillon] : ce que l'IA a pu
+/// préparer malgré tout (client, objet…), ouvert tel quel si le manager
+/// préfère ne pas répondre — la réponse n'est jamais obligatoire.
 class IaQuestion extends IaException {
-  const IaQuestion(super.message);
+  final Object? brouillon;
+  const IaQuestion(super.message, {this.brouillon});
 }
 
 /// Accès générique à un service d'IA au format « Chat Completions »
@@ -37,13 +47,103 @@ class ClientIa {
     required this.adresse,
     required this.cle,
     required this.modele,
+    this.surModeleChoisi,
     http.Client? client,
   }) : _client = client ?? http.Client();
 
   final String adresse;
   final String cle;
-  final String modele;
+
+  /// Modèle utilisé. Vide : choisi automatiquement au premier envoi parmi
+  /// ceux que la clé donne (voir [choisirModele]) — la clé suffit alors pour
+  /// que l'IA fonctionne.
+  String modele;
+
+  /// Prévenu quand un modèle vient d'être choisi automatiquement, pour le
+  /// garder dans les réglages et ne pas refaire le choix à chaque demande.
+  final void Function(String modele)? surModeleChoisi;
   final http.Client _client;
+
+  /// Morceaux de noms des modèles qui ne font pas de conversation : audio,
+  /// embeddings, génération d'images, modération…
+  static const _nonConversationnels = [
+    'embed', 'whisper', 'tts', 'audio', 'transcri', 'speech', 'guard',
+    'moderation', 'dall-e', 'imagen', 'gpt-image', 'image-generation',
+    'realtime', 'rerank', 'veo', 'lyria', 'aqa', 'compound', 'orpheus',
+    'playai', 'native', 'live', 'search', 'computer-use', 'ocr',
+  ];
+
+  /// Modèles préférés, dans l'ordre : conversation courante, coût modéré.
+  /// Les premiers lisent aussi les images.
+  /// Chez Google, les alias « -latest » suivent les nouvelles versions :
+  /// les noms datés (gemini-2.5-flash…) sont retirés aux nouveaux comptes.
+  static const _preferesTexte = [
+    'gpt-4o-mini', 'gpt-4.1-mini', 'gemini-flash-latest', 'gemini-flash-lite-latest',
+    'mistral-small-latest', 'mistral-medium-latest', 'deepseek-chat',
+    'openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'openai/gpt-oss-20b',
+    'openrouter/auto',
+  ];
+  static const _preferesImages = [
+    'gpt-4o-mini', 'gpt-4.1-mini', 'gemini-flash-latest', 'gemini-flash-lite-latest',
+    'mistral-small-latest', 'pixtral-large-latest', 'llama-4-scout',
+    'llama-4-maverick', 'pixtral', 'vision', '-vl', 'openrouter/auto',
+  ];
+
+  /// Choisit un modèle de conversation parmi [noms] (liste du fournisseur),
+  /// ou `null` s'il n'y en a aucun. [images] : il doit lire les images.
+  static String? choisirModele(List<String> noms, {bool images = false}) {
+    final l = classerModeles(noms, images: images);
+    return l.isEmpty ? null : l.first;
+  }
+
+  /// Modèles de conversation de [noms], du plus au moins recommandé : les
+  /// préférés (nom exact, puis nom qui les contient), puis les autres.
+  static List<String> classerModeles(List<String> noms, {bool images = false}) {
+    // Gemini publie ses modèles sous la forme « models/gemini-… » ; l'API de
+    // conversation prend le nom seul.
+    final candidats = [
+      for (final n in noms)
+        if (!_nonConversationnels.any(n.toLowerCase().contains))
+          n.startsWith('models/') ? n.substring('models/'.length) : n,
+    ];
+    final preferes = images ? _preferesImages : _preferesTexte;
+    final classes = <String>[
+      for (final p in preferes)
+        if (candidats.contains(p)) p,
+    ];
+    for (final p in preferes) {
+      for (final c in candidats) {
+        if (c.toLowerCase().contains(p) && !classes.contains(c)) classes.add(c);
+      }
+    }
+    for (final c in candidats) {
+      if (!classes.contains(c)) classes.add(c);
+    }
+    return classes;
+  }
+
+  /// Nombre de modèles de remplacement essayés quand le modèle courant ne
+  /// répond pas : assez pour contourner une saturation, sans enchaîner les
+  /// attentes.
+  static const _remplacementsMax = 2;
+
+  /// Complète [modele] s'il est vide (voir [choisirModele]).
+  Future<void> assurerModele({bool images = false}) async {
+    if (modele.trim().isNotEmpty) return;
+    final choisi = choisirModele(await listerModeles(), images: images);
+    if (choisi == null) {
+      throw const IaException(
+          "Aucun modèle de conversation n'est disponible avec cette clé. "
+          'Choisissez-en un dans Paramètres → IA.');
+    }
+    modele = choisi;
+    surModeleChoisi?.call(choisi);
+  }
+
+  static bool _contientImage(List<Map<String, dynamic>> messages) => messages.any((m) {
+        final c = m['content'];
+        return c is List && c.any((p) => p is Map && p['type'] == 'image_url');
+      });
 
   /// Adresse de base nettoyée : sans espace, sans `/` final, et sans
   /// `/chat/completions` si le manager a collé l'adresse complète.
@@ -87,6 +187,47 @@ class ClientIa {
     required List<Map<String, dynamic>> messages,
     List<Map<String, dynamic>>? tools,
     Map<String, dynamic>? schema,
+    double? temperature,
+  }) async {
+    final images = _contientImage(messages);
+    await assurerModele(images: images);
+    try {
+      return await _envoyerAuModele(
+          system: system, messages: messages, tools: tools, schema: schema, temperature: temperature);
+    } on IaModeleIndisponible catch (premiere) {
+      // Modèle saturé, retiré ou muet : on essaie les suivants de la liste
+      // du fournisseur, et on garde celui qui répond.
+      List<String> autres;
+      try {
+        autres = classerModeles(await listerModeles(), images: images)
+            .where((m) => m != modele.trim()).take(_remplacementsMax).toList();
+      } on IaException {
+        throw premiere;
+      }
+      final initial = modele;
+      for (final m in autres) {
+        modele = m;
+        try {
+          final rep = await _envoyerAuModele(
+              system: system, messages: messages, tools: tools, schema: schema,
+              temperature: temperature);
+          surModeleChoisi?.call(m);
+          return rep;
+        } on IaModeleIndisponible {
+          continue;
+        }
+      }
+      modele = initial;
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> _envoyerAuModele({
+    String? system,
+    required List<Map<String, dynamic>> messages,
+    List<Map<String, dynamic>>? tools,
+    Map<String, dynamic>? schema,
+    double? temperature,
   }) async {
     Map<String, dynamic> corps({required bool formatStrict}) {
       var consignes = system;
@@ -102,6 +243,7 @@ class ClientIa {
           ...messages,
         ],
         if (tools != null && tools.isNotEmpty) 'tools': tools,
+        'temperature': ?temperature,
         if (schema != null && formatStrict)
           'response_format': {
             'type': 'json_schema',
@@ -130,10 +272,11 @@ class ClientIa {
     try {
       rep = await _client
           .post(url, headers: _entetes, body: jsonEncode(body))
-          .timeout(const Duration(minutes: 3));
+          .timeout(const Duration(minutes: 2));
     } on TimeoutException {
-      throw const IaException(
-          "L'IA met trop de temps à répondre. Réessayez dans un instant.");
+      throw IaModeleIndisponible(
+          "L'IA (modèle « ${modele.trim()} ») met trop de temps à répondre. "
+          'Réessayez dans un instant.');
     } catch (_) {
       throw const IaException(
           "Impossible de joindre l'IA : vérifiez la connexion internet et "
@@ -177,6 +320,118 @@ class ClientIa {
           'Découpez-la en plusieurs parties.');
     }
     return json;
+  }
+
+  /// Modèle de transcription de la voix (Whisper, `POST {adresse}/audio/transcriptions`)
+  /// du fournisseur à [adresse], ou `null` s'il n'en propose pas.
+  static String? modeleTranscription(String adresse) {
+    final hote = Uri.tryParse(normaliserAdresse(adresse))?.host.toLowerCase() ?? '';
+    if (hote == 'groq.com' || hote.endsWith('.groq.com')) return 'whisper-large-v3';
+    if (hote == 'api.openai.com') return 'whisper-1';
+    return null;
+  }
+
+  bool get transcriptionPossible => modeleTranscription(adresse) != null;
+
+  /// Taille maximale d'un enregistrement accepté par les fournisseurs.
+  static const tailleAudioMax = 24 * 1024 * 1024;
+
+  /// Texte dit dans l'enregistrement [audio] (fichier [nomFichier], dont
+  /// l'extension donne le format). [consigne] : vocabulaire attendu (noms
+  /// de clients…), qui aide à les écrire correctement.
+  Future<String> transcrire(List<int> audio,
+      {required String nomFichier, String langue = 'fr', String? consigne}) async {
+    final modeleAudio = modeleTranscription(adresse);
+    if (modeleAudio == null) {
+      throw const IaException("Ce fournisseur d'IA ne transcrit pas la voix.");
+    }
+    if (audio.length > tailleAudioMax) {
+      throw const IaException('Dictée trop longue pour être transcrite en une fois : '
+          'dictez en plusieurs parties.');
+    }
+    final requete = http.MultipartRequest('POST', _url('/audio/transcriptions'))
+      ..fields['model'] = modeleAudio
+      ..fields['language'] = langue
+      // Détail par passage, avec ses indices de confiance : voir [textePrononce].
+      ..fields['response_format'] = 'verbose_json'
+      ..fields['temperature'] = '0'
+      ..files.add(http.MultipartFile.fromBytes('file', audio, filename: nomFichier));
+    if (cle.trim().isNotEmpty) requete.headers['authorization'] = 'Bearer ${cle.trim()}';
+    if (consigne != null && consigne.trim().isNotEmpty) requete.fields['prompt'] = consigne.trim();
+
+    final http.Response rep;
+    try {
+      rep = await http.Response.fromStream(
+          await _client.send(requete).timeout(const Duration(minutes: 2)));
+    } on TimeoutException {
+      throw const IaModeleIndisponible(
+          'La transcription de la dictée met trop de temps. Réessayez dans un instant.');
+    } catch (_) {
+      throw const IaException(
+          "Impossible de joindre l'IA pour transcrire la dictée : vérifiez la "
+          'connexion internet. Vous pouvez aussi taper le texte.');
+    }
+
+    Object? decode;
+    try {
+      decode = jsonDecode(utf8.decode(rep.bodyBytes));
+    } catch (_) {
+      decode = null;
+    }
+    if (rep.statusCode == 413) {
+      throw const IaException('Dictée trop longue pour être transcrite en une fois : '
+          'dictez en plusieurs parties.');
+    }
+    if (rep.statusCode != 200 || decode is! Map || decode['error'] != null) {
+      if (rep.statusCode == 200) throw const IaException("Réponse illisible du service d'IA.");
+      throw _erreurHttp(rep.statusCode, decode);
+    }
+    final texte = textePrononce(decode);
+    if (texte == null) throw const IaException("Réponse inattendue du service d'IA. Réessayez.");
+    return nettoyerTranscription(texte);
+  }
+
+  /// Texte de la réponse de Whisper, sans les passages qu'il a INVENTÉS :
+  /// dans un silence ou un bruit de fond, et surtout guidé par la consigne,
+  /// Whisper écrit parfois une phrase plausible que personne n'a dite. Ces
+  /// passages se reconnaissent à leurs indices (mêmes seuils qu'OpenAI) :
+  /// confiance moyenne basse (`avg_logprob`), probabilité de silence élevée
+  /// (`no_speech_prob`) ou texte qui se répète en boucle (`compression_ratio`).
+  /// Mesuré : -0,14 pour une vraie dictée, -1,54 pour une phrase inventée
+  /// dans 3 s de silence.
+  static String? textePrononce(Map<dynamic, dynamic> reponse) {
+    final passages = reponse['segments'];
+    if (passages is List && passages.isNotEmpty) {
+      final gardes = <String>[];
+      for (final p in passages) {
+        if (p is! Map || p['text'] is! String) continue;
+        final confiance = (p['avg_logprob'] as num?)?.toDouble() ?? 0;
+        final silence = (p['no_speech_prob'] as num?)?.toDouble() ?? 0;
+        final repetition = (p['compression_ratio'] as num?)?.toDouble() ?? 0;
+        final invente = (confiance < -1.0 && silence > 0.2) ||
+            (silence > 0.6 && confiance < -0.5) ||
+            repetition > 2.4;
+        final t = (p['text'] as String).trim();
+        // « ... » : ce que Whisper écrit pour un silence.
+        if (invente || !RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(t)) continue;
+        gardes.add(t);
+      }
+      return gardes.join(' ');
+    }
+    final texte = reponse['text'];
+    return texte is String ? texte : null;
+  }
+
+  /// Retire ce que Whisper « entend » parfois dans le silence : des
+  /// génériques de sous-titres appris sur des vidéos.
+  static String nettoyerTranscription(String texte) {
+    final parasite = RegExp(
+        r"(sous-titr|amara\.org|merci d'avoir regardé|abonnez-vous)", caseSensitive: false);
+    final phrases = texte
+        .trim()
+        .split(RegExp(r'(?<=[.!?…])\s+'))
+        .where((p) => p.trim().isNotEmpty && !parasite.hasMatch(p));
+    return phrases.join(' ').trim();
   }
 
   /// Noms des modèles proposés par le fournisseur (`GET {adresse}/models`),
@@ -230,13 +485,13 @@ class ClientIa {
             "Cette clé API n'a pas accès à ce modèle. Choisissez-en un autre "
             'dans Paramètres → IA.');
       case 404:
-        return const IaException(
+        return const IaModeleIndisponible(
             "Modèle ou adresse introuvable. Vérifiez l'adresse de l'API et le "
             'nom du modèle dans Paramètres → IA.');
       case 413:
         return const IaException('Demande trop volumineuse (photo trop lourde ?).');
       case 429:
-        return const IaException(
+        return const IaModeleIndisponible(
             "Trop de demandes en peu de temps, ou crédit épuisé chez le "
             "fournisseur d'IA. Réessayez dans une minute.");
       case 400:
@@ -250,7 +505,7 @@ class ClientIa {
       case 503:
       case 504:
       case 529:
-        return const IaException(
+        return const IaModeleIndisponible(
             "Le service d'IA est momentanément surchargé. Réessayez dans un instant.");
       default:
         return IaException("Erreur du service d'IA ($code)${detail.isEmpty ? '' : ' : $detail'}.");
