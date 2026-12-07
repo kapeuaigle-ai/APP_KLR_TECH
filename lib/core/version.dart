@@ -9,7 +9,7 @@
 ///
 /// L'installateur, lui, ne porte pas de troisième copie : le script lui passe
 /// la version lue dans le pubspec.
-const kAppVersion = '1.0.0';
+const kAppVersion = '1.0.1';
 
 /// Nom du logiciel (fenêtre, icône Android, à-propos). La marque de
 /// l'entreprise cliente, elle, vient de ses réglages.
